@@ -19,6 +19,7 @@ class ExerciseJudge(
 ) {
     private val msPerBeat: Double = 60_000.0 / bpm
     private val earlyWindowMs: Long = maxOf(220L, (0.45 * msPerBeat).roundToLong())
+    private val wrongKeyEarlyWindowMs: Long = minOf(165L, (0.24 * msPerBeat).roundToLong()).coerceAtLeast(110L)
     private val lateGraceBaseMs: Long = maxOf(350L, (0.55 * msPerBeat).roundToLong())
 
     private val evaluations: MutableList<NoteEvaluation> = mutableListOf()
@@ -76,32 +77,73 @@ class ExerciseJudge(
 
     @Synchronized
     fun onNoteOn(midi: Int, timestampMs: Long) {
-        // Priority 1: exact pitch match among pending targets whose window contains timestampMs
+        val preferredHand = if (midi < 60) PianoHand.LEFT else PianoHand.RIGHT
+
+        // Priority 0: Graze / transient recovery — if a target was just marked WRONG_KEY and the
+        // player's exact expected pitch arrives inside its valid window before any later beat is
+        // evaluated, upgrade that target to the real strike instead of cascading forward.
+        var bestRecoveryIndex = -1
+        var bestRecoveryDelta = Long.MAX_VALUE
+        for (i in evaluations.indices) {
+            val eval = evaluations[i]
+            if (eval.pitchVerdict != PitchVerdict.WRONG_KEY || eval.expectedMidi != midi) continue
+            val windowStart = eval.expectedStartMs - earlyWindowMs
+            val windowEnd = eval.expectedEndMs
+            if (timestampMs !in windowStart..windowEnd) continue
+            val anyLaterEvaluated = (i + 1 until evaluations.size).any { j ->
+                val later = evaluations[j]
+                later.isEvaluated && later.expectedStartMs > eval.expectedStartMs + SIMULTANEOUS_TOLERANCE_MS
+            }
+            if (anyLaterEvaluated) continue
+            val dist = abs(timestampMs - eval.expectedStartMs)
+            if (dist < bestRecoveryDelta) {
+                bestRecoveryDelta = dist
+                bestRecoveryIndex = i
+            }
+        }
+        if (bestRecoveryIndex != -1) {
+            applyMatch(bestRecoveryIndex, midi, timestampMs)
+            return
+        }
+
+        // Priority 1: Exact pitch match among pending targets whose window contains timestampMs.
+        // Priority 2: Fallback wrong-key match ONLY within a tight near-beat window, and never
+        // from a lingering re-bounce of an earlier still-sounding note on the same pitch.
+        val isPreviousSustainedBounce = evaluations.any { prev ->
+            prev.isEvaluated &&
+                prev.playedMidi == midi &&
+                timestampMs >= prev.expectedStartMs &&
+                timestampMs < prev.expectedEndMs - 95L
+        }
+
         var bestExactIndex = -1
         var bestExactDelta = Long.MAX_VALUE
         var bestFallbackIndex = -1
         var bestFallbackDelta = Long.MAX_VALUE
-        val preferredHand = if (midi < 60) PianoHand.LEFT else PianoHand.RIGHT
 
         for (i in evaluations.indices) {
             val eval = evaluations[i]
             if (eval.timingVerdict != TimingVerdict.PENDING) continue
-            val windowStart = eval.expectedStartMs - earlyWindowMs
-            val windowEnd = eval.expectedEndMs
-            if (timestampMs in windowStart..windowEnd) {
-                val dist = abs(timestampMs - eval.expectedStartMs)
-                if (eval.expectedMidi == midi && dist < bestExactDelta) {
+            val dist = abs(timestampMs - eval.expectedStartMs)
+
+            if (eval.expectedMidi == midi) {
+                val exactWindowStart = eval.expectedStartMs - earlyWindowMs
+                if (timestampMs in exactWindowStart..eval.expectedEndMs && dist < bestExactDelta) {
                     bestExactDelta = dist
                     bestExactIndex = i
                 }
-                if (bestFallbackIndex == -1 ||
-                    dist < bestFallbackDelta - SIMULTANEOUS_TOLERANCE_MS ||
-                    (abs(dist - bestFallbackDelta) <= SIMULTANEOUS_TOLERANCE_MS &&
-                        eval.hand == preferredHand &&
-                        evaluations[bestFallbackIndex].hand != preferredHand)
-                ) {
-                    bestFallbackDelta = dist
-                    bestFallbackIndex = i
+            } else if (!isPreviousSustainedBounce) {
+                val wrongWindowStart = eval.expectedStartMs - wrongKeyEarlyWindowMs
+                if (timestampMs in wrongWindowStart..eval.expectedEndMs) {
+                    if (bestFallbackIndex == -1 ||
+                        dist < bestFallbackDelta - SIMULTANEOUS_TOLERANCE_MS ||
+                        (abs(dist - bestFallbackDelta) <= SIMULTANEOUS_TOLERANCE_MS &&
+                            eval.hand == preferredHand &&
+                            evaluations[bestFallbackIndex].hand != preferredHand)
+                    ) {
+                        bestFallbackDelta = dist
+                        bestFallbackIndex = i
+                    }
                 }
             }
         }
@@ -109,10 +151,15 @@ class ExerciseJudge(
         val bestIndex = if (bestExactIndex != -1) bestExactIndex else bestFallbackIndex
         if (bestIndex == -1) return
 
+        applyMatch(bestIndex, midi, timestampMs)
+    }
+
+    private fun applyMatch(bestIndex: Int, midi: Int, timestampMs: Long) {
         val target = evaluations[bestIndex]
 
         // Close any still-held note on the same hand (or same MIDI), preserving simultaneous other-hand holds
         for (i in evaluations.indices) {
+            if (i == bestIndex) continue
             val active = evaluations[i]
             if (active.activeHoldStartMs != null &&
                 active.activeHoldEndMs == null &&
@@ -145,8 +192,11 @@ class ExerciseJudge(
             playedMidi = midi,
             onsetDeltaMs = deltaMs,
             activeHoldStartMs = timestampMs,
+            activeHoldEndMs = null,
+            actualDurationMs = null,
             pitchVerdict = pitchVerdict,
-            timingVerdict = timingVerdict
+            timingVerdict = timingVerdict,
+            durationVerdict = DurationVerdict.PENDING
         )
     }
 
@@ -230,8 +280,8 @@ class ExerciseJudge(
     }
 
     companion object {
-        const val DEFAULT_TIMING_TOLERANCE_MS = 65L
-        const val SIMULTANEOUS_TOLERANCE_MS = 40L
+        const val DEFAULT_TIMING_TOLERANCE_MS = 90L
+        const val SIMULTANEOUS_TOLERANCE_MS = 45L
         const val MIN_DURATION_RATIO = 0.70
         const val MAX_DURATION_RATIO = 1.30
     }

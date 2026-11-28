@@ -150,4 +150,39 @@ class ExerciseJudgeTest {
             assertEquals(DurationVerdict.GOOD, eval.durationVerdict)
         }
     }
+
+    @Test
+    fun preventsDominoWrongNoteCascadeFromSustainedBounceOrKeyGraze() {
+        val startMs = 1000L
+        val judge = ExerciseJudge(sampleExercise, bpm = 60, exerciseStartMs = startMs)
+
+        // Beat 0 (C4 at 1000..2000): played cleanly at 1015ms
+        judge.onNoteOn(60, 1015L)
+        // Spurious damper/sustain re-bounce of C4 at 1650ms (350ms before D4 at 2000ms!)
+        // Must NOT steal Beat 1 (D4)!
+        judge.onNoteOn(60, 1650L)
+        judge.onNoteOff(60, 1950L)
+
+        // Beat 1 (D4 at 2000..3000): actual D4 arrives on beat at 2020ms
+        judge.onNoteOn(62, 2020L)
+        judge.onNoteOff(62, 2940L)
+
+        // Beat 2 (E4 at 3000..4000): accidental finger graze on F4 at 2930ms followed 75ms later
+        // by the intended E4 right on the beat at 3005ms -> must recover Beat 2 to E4!
+        judge.onNoteOn(65, 2930L)
+        judge.onNoteOff(65, 2990L)
+        judge.onNoteOn(64, 3005L)
+        judge.onNoteOff(64, 3960L)
+
+        // Beat 3 (F4 at 4000..5000) & Beat 4 (G4 at 5000..6000)
+        judge.onNoteOn(65, 4010L)
+        judge.onNoteOff(65, 4960L)
+        judge.onNoteOn(67, 5015L)
+        judge.onNoteOff(67, 5970L)
+
+        val summary = judge.finish(6100L)
+        assertEquals(100, summary.pitchAccuracyPercent)
+        assertEquals(100, summary.timingAccuracyPercent)
+        assertEquals(100, summary.durationAccuracyPercent)
+    }
 }

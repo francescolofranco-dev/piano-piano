@@ -492,5 +492,154 @@ class OnsetEnvelopeTrackerTest {
         assertEquals("Held C3 bass should not be prematurely released", 0, offMidis.count { it == 48 })
     }
 
+    @Test
+    fun ignoresTwoNoteAndUnisonStringBeatingWithoutFalseReattacks() {
+        val events = mutableListOf<CapturedEvent>()
+        val tracker = OnsetEnvelopeTracker(
+            sampleRate = 48_000,
+            hopSize = 256,
+            onNoteOn = { midi, ts -> events.add(CapturedEvent(true, midi, ts)) },
+            onNoteOff = { midi, ts -> events.add(CapturedEvent(false, midi, ts)) }
+        )
+
+        val hop = FloatArray(256)
+        var sampleIndex = 0L
+        repeat(10) {
+            hop.fill(0f)
+            tracker.processHop(hop, currentMs(sampleIndex))
+            sampleIndex += 256
+        }
+
+        // Detuned 3-string acoustic D3 (146.8 Hz +- 1.1 Hz) + sympathetic E3 tail causing strong beating
+        val fD3 = MidiUtils.midiToFrequency(50)
+        for (h in 0 until 75) {
+            for (i in 0 until 256) {
+                val t = (sampleIndex + i).toDouble() / 48_000.0
+                val unisonStrings = 0.09 * sin(2.0 * PI * (fD3 - 1.1) * t) +
+                    0.10 * sin(2.0 * PI * fD3 * t) +
+                    0.09 * sin(2.0 * PI * (fD3 + 1.2) * t)
+                val overtones = 0.14 * sin(2.0 * PI * fD3 * 2.0 * t) +
+                    0.08 * sin(2.0 * PI * (fD3 * 2.0 + 2.1) * t)
+                hop[i] = (unisonStrings + overtones).toFloat()
+            }
+            tracker.processHop(hop, currentMs(sampleIndex))
+            sampleIndex += 256
+        }
+
+        val onEvents = events.filter { it.isOn }
+        assertEquals("Beating unison strings must not trigger false re-attacks", 1, onEvents.size)
+        assertEquals(50, onEvents[0].midi)
+    }
+
+    @Test
+    fun detectsSoftRepeatedKeyStrikeViaSpectralFluxOverLoudSustain() {
+        val events = mutableListOf<CapturedEvent>()
+        val tracker = OnsetEnvelopeTracker(
+            sampleRate = 48_000,
+            hopSize = 256,
+            onNoteOn = { midi, ts -> events.add(CapturedEvent(true, midi, ts)) },
+            onNoteOff = { midi, ts -> events.add(CapturedEvent(false, midi, ts)) }
+        )
+
+        val hop = FloatArray(256)
+        var sampleIndex = 0L
+        repeat(10) {
+            hop.fill(0f)
+            tracker.processHop(hop, currentMs(sampleIndex))
+            sampleIndex += 256
+        }
+
+        val fC4 = MidiUtils.midiToFrequency(60)
+        // First strike: loud mf C4 whose upper harmonics decay while fundamental stays loud (~0.09)
+        for (h in 0 until 36) {
+            for (i in 0 until 256) {
+                val localT = (h * 256 + i).toDouble() / 48_000.0
+                val f1 = 0.14 * exp(-localT * 1.8) * sin(2.0 * PI * fC4 * localT)
+                val upperEnv = exp(-localT * 16.0)
+                val upper = upperEnv * (
+                    0.10 * sin(2.0 * PI * fC4 * 2.0 * localT) +
+                        0.08 * sin(2.0 * PI * fC4 * 3.0 * localT) +
+                        0.06 * sin(2.0 * PI * fC4 * 4.0 * localT) +
+                        0.04 * sin(2.0 * PI * fC4 * 5.0 * localT)
+                    )
+                hop[i] = (f1 + upper).toFloat()
+            }
+            tracker.processHop(hop, currentMs(sampleIndex))
+            sampleIndex += 256
+        }
+
+        // Second strike: softer mp C4 re-strike (~1.2x total RMS, below 1.75x envelope threshold,
+        // but with fresh multi-harmonic hammer attack detected by SuperFlux!)
+        for (h in 0 until 24) {
+            for (i in 0 until 256) {
+                val localT = (h * 256 + i).toDouble() / 48_000.0
+                val f1 = 0.095 * exp(-localT * 1.8) * sin(2.0 * PI * fC4 * localT)
+                val upperEnv = exp(-localT * 12.0)
+                val upper = upperEnv * (
+                    0.075 * sin(2.0 * PI * fC4 * 2.0 * localT) +
+                        0.060 * sin(2.0 * PI * fC4 * 3.0 * localT) +
+                        0.050 * sin(2.0 * PI * fC4 * 4.0 * localT) +
+                        0.040 * sin(2.0 * PI * fC4 * 5.0 * localT) +
+                        0.030 * sin(2.0 * PI * fC4 * 6.0 * localT)
+                    )
+                hop[i] = (f1 + upper).toFloat()
+            }
+            tracker.processHop(hop, currentMs(sampleIndex))
+            sampleIndex += 256
+        }
+
+        val onEvents = events.filter { it.isOn }
+        assertEquals("Expected soft repeated C4 strike to be detected via SuperFlux", 2, onEvents.size)
+        assertEquals(60, onEvents[0].midi)
+        assertEquals(60, onEvents[1].midi)
+    }
+
+    @Test
+    fun detectsQuieterLegatoScaleWithoutSilenceGaps() {
+        val events = mutableListOf<CapturedEvent>()
+        val tracker = OnsetEnvelopeTracker(
+            sampleRate = 48_000,
+            hopSize = 256,
+            onNoteOn = { midi, ts -> events.add(CapturedEvent(true, midi, ts)) },
+            onNoteOff = { midi, ts -> events.add(CapturedEvent(false, midi, ts)) }
+        )
+
+        val hop = FloatArray(256)
+        var sampleIndex = 0L
+        repeat(10) {
+            hop.fill(0f)
+            tracker.processHop(hop, currentMs(sampleIndex))
+            sampleIndex += 256
+        }
+
+        // Descending/varying dynamics (0.22 -> 0.11 -> 0.07 -> 0.12 -> 0.18) with zero silence gaps
+        val notesAndAmps = listOf(
+            60 to 0.22,
+            62 to 0.11,
+            64 to 0.07,
+            65 to 0.12,
+            67 to 0.18
+        )
+        for ((midi, amp) in notesAndAmps) {
+            val f0 = MidiUtils.midiToFrequency(midi)
+            for (h in 0 until 28) {
+                for (i in 0 until 256) {
+                    val localT = (h * 256 + i).toDouble() / 48_000.0
+                    val s = amp * exp(-localT * 2.5) * (
+                        sin(2.0 * PI * f0 * localT) +
+                            0.45 * sin(2.0 * PI * f0 * 2.0 * localT) +
+                            0.25 * sin(2.0 * PI * f0 * 3.0 * localT)
+                        )
+                    hop[i] = s.toFloat()
+                }
+                tracker.processHop(hop, currentMs(sampleIndex))
+                sampleIndex += 256
+            }
+        }
+
+        val onMidis = events.filter { it.isOn }.map { it.midi }
+        assertEquals(listOf(60, 62, 64, 65, 67), onMidis)
+    }
+
     private fun currentMs(samples: Long): Long = (samples * 1000L) / 48_000L
 }

@@ -95,4 +95,38 @@ class YinPitchDetectorTest {
         val silence = FloatArray(detector.windowSize) { 0f }
         assertNull(detector.detect(silence))
     }
+
+    @Test
+    fun detectsCloseRangeAcousticPianoWithWeakFundamentalInharmonicityAndThump() {
+        val fullDetector = YinPitchDetector(sampleRate = sampleRate) // 3072-sample default
+        val preFilter = AudioPreFilter(sampleRate = sampleRate)
+        val testMidis = listOf(36, 43, 48, 50, 52, 53, 55, 57, 59, 60, 64, 67, 72, 76, 84)
+
+        for (midi in testMidis) {
+            preFilter.reset()
+            val f0 = MidiUtils.midiToFrequency(midi)
+            val inharmonicity = 0.00032
+            // Feed 4096 samples so preFilter settles and detector reads latest 3072 samples
+            val buffer = FloatArray(4096) { idx ->
+                val t = idx.toDouble() / sampleRate
+                val env = exp(-t * 2.2)
+                // Attenuated fundamental (-19 dB vs 2nd harmonic) + unison trichord beating + cabinet thump
+                val f1a = f0 * 0.9993
+                val f1b = f0 * 1.0007
+                val h1 = 0.055 * (sin(2.0 * PI * f1a * t) + sin(2.0 * PI * f1b * t))
+                val h2 = 1.00 * sin(2.0 * PI * f0 * 2.0 * kotlin.math.sqrt(1.0 + 4.0 * inharmonicity) * t)
+                val h3 = 0.66 * sin(2.0 * PI * f0 * 3.0 * kotlin.math.sqrt(1.0 + 9.0 * inharmonicity) * t)
+                val h4 = 0.40 * sin(2.0 * PI * f0 * 4.0 * kotlin.math.sqrt(1.0 + 16.0 * inharmonicity) * t)
+                val thump = 0.18 * sin(2.0 * PI * 24.0 * t)
+                (0.22 * env * (h1 + h2 + h3 + h4) + thump).toFloat()
+            }
+            preFilter.processInPlace(buffer, buffer.size, gain = 2.0f)
+
+            val result = fullDetector.detect(buffer)
+            assertNotNull("Expected acoustic piano note detection for MIDI $midi", result)
+            assertEquals("Expected exact MIDI $midi without octave error", midi, result!!.midiNote)
+            val centsError = kotlin.math.abs(1200.0 * kotlin.math.ln(result.frequencyHz / f0) / kotlin.math.ln(2.0))
+            assertTrue("Expected tuner-grade precision (< 15 cents) for MIDI $midi, got $centsError cents", centsError < 15.0)
+        }
+    }
 }

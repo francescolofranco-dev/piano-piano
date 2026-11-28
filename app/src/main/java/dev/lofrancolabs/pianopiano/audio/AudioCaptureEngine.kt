@@ -12,9 +12,13 @@ import android.os.Process
 import android.os.SystemClock
 import dev.lofrancolabs.pianopiano.model.MicSensitivity
 import dev.lofrancolabs.pianopiano.model.MicSourceMode
+import dev.lofrancolabs.pianopiano.model.MidiUtils
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 data class AudioMonitorSnapshot(
     val rms: Float = 0f,
@@ -24,6 +28,7 @@ data class AudioMonitorSnapshot(
     val liveMidi: Int? = null,
     val liveMidis: Set<Int> = emptySet(),
     val liveFrequencyHz: Float? = null,
+    val liveCentsOffset: Int? = null,
     val liveConfidence: Float? = null,
     val activeAudioSourceLabel: String = "Idle"
 )
@@ -42,6 +47,7 @@ class AudioCaptureEngine(
 
     private data class SelectedAudioRecord(
         val audioRecord: AudioRecord,
+        val encoding: Int,
         val digitalGain: Float,
         val label: String
     )
@@ -49,6 +55,7 @@ class AudioCaptureEngine(
     private val isRunning = AtomicBoolean(false)
     private val isCalibrating = AtomicBoolean(false)
     private val pendingTrackerReset = AtomicBoolean(false)
+    private val suppressDetectionUntilMs = AtomicLong(0L)
     private var captureThread: Thread? = null
 
     @Volatile
@@ -57,6 +64,7 @@ class AudioCaptureEngine(
     @Volatile
     private var activeSourceLabel: String = "Idle"
 
+    private val preFilter = AudioPreFilter(sampleRate = SAMPLE_RATE)
     private val tracker = OnsetEnvelopeTracker(
         sampleRate = SAMPLE_RATE,
         hopSize = HOP_SIZE,
@@ -80,6 +88,14 @@ class AudioCaptureEngine(
 
     fun setPolyphonicMode(enabled: Boolean) {
         tracker.setPolyphonicMode(enabled)
+    }
+
+    /**
+     * Suppresses onset/note emission until [untilElapsedMs] (e.g., while count-in clicks sound)
+     * WITHOUT stopping AudioRecord, avoiding Android audio HAL startup dropouts on Beat 1.
+     */
+    fun suppressOnsetsUntil(untilElapsedMs: Long) {
+        suppressDetectionUntilMs.set(untilElapsedMs)
     }
 
     fun setSourceMode(mode: MicSourceMode) {
@@ -107,85 +123,126 @@ class AudioCaptureEngine(
 
         val selected = createAudioRecord() ?: return false
         val audioRecord = selected.audioRecord
+        val encoding = selected.encoding
         val selectedGain = selected.digitalGain
         activeSourceLabel = selected.label
         pendingTrackerReset.set(false)
+        preFilter.reset()
         tracker.reset()
         isRunning.set(true)
 
         val thread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             val hopBuffer = FloatArray(HOP_SIZE)
+            val pcm16Buffer = if (encoding == AudioFormat.ENCODING_PCM_16BIT) ShortArray(HOP_SIZE) else null
             var lastUiEmitMs = 0L
-            var prevRawSample = 0f
-            var prevFilteredSample = 0f
             var warmupHops = 4
+            var wasSuppressed = false
 
             try {
                 audioRecord.startRecording()
                 while (isRunning.get()) {
                     var filled = 0
                     var readFailed = false
-                    while (filled < HOP_SIZE && isRunning.get()) {
-                        val readCount = audioRecord.read(
-                            hopBuffer,
-                            filled,
-                            HOP_SIZE - filled,
-                            AudioRecord.READ_BLOCKING
-                        )
-                        if (readCount > 0) {
-                            filled += readCount
-                        } else if (readCount < 0) {
-                            readFailed = true
-                            break
+                    if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                        while (filled < HOP_SIZE && isRunning.get()) {
+                            val readCount = audioRecord.read(
+                                hopBuffer,
+                                filled,
+                                HOP_SIZE - filled,
+                                AudioRecord.READ_BLOCKING
+                            )
+                            if (readCount > 0) {
+                                filled += readCount
+                            } else if (readCount < 0) {
+                                readFailed = true
+                                break
+                            }
+                        }
+                    } else {
+                        val shorts = pcm16Buffer!!
+                        while (filled < HOP_SIZE && isRunning.get()) {
+                            val readCount = audioRecord.read(shorts, filled, HOP_SIZE - filled)
+                            if (readCount > 0) {
+                                filled += readCount
+                            } else if (readCount < 0) {
+                                readFailed = true
+                                break
+                            }
+                        }
+                        if (!readFailed) {
+                            for (i in 0 until filled) {
+                                hopBuffer[i] = shorts[i] / 32768f
+                            }
                         }
                     }
+
                     if (readFailed || filled < HOP_SIZE || !isRunning.get()) {
                         break
                     }
 
-                    for (i in 0 until HOP_SIZE) {
-                        val raw = (hopBuffer[i] * selectedGain).coerceIn(-1f, 1f)
-                        val hp = (raw - prevRawSample + DC_BLOCK_ALPHA * prevFilteredSample).coerceIn(-1f, 1f)
-                        prevRawSample = raw
-                        prevFilteredSample = hp
-                        hopBuffer[i] = hp
-                    }
+                    preFilter.processInPlace(hopBuffer, HOP_SIZE, gain = selectedGain)
 
                     if (warmupHops > 0) {
                         warmupHops--
                         continue
                     }
 
-                    val timestampMs =
-                        (SystemClock.elapsedRealtimeNanos() / 1_000_000L) - INPUT_LATENCY_MS
+                    val nowRawMs = SystemClock.elapsedRealtimeNanos() / 1_000_000L
+                    val timestampMs = nowRawMs - INPUT_LATENCY_MS
+                    val suppressLimit = suppressDetectionUntilMs.get()
 
-                    val displayRms = if (isCalibrating.get()) {
-                        val rms = YinPitchDetector.computeRms(hopBuffer, HOP_SIZE)
-                        calibrationSamples.add(rms)
-                        if (calibrationSamples.size >= CALIBRATION_HOPS) {
-                            finishCalibration()
+                    val displayRms = when {
+                        isCalibrating.get() -> {
+                            val rms = YinPitchDetector.computeRms(hopBuffer, HOP_SIZE)
+                            calibrationSamples.add(rms)
+                            if (calibrationSamples.size >= CALIBRATION_HOPS) {
+                                finishCalibration()
+                            }
+                            rms
                         }
-                        rms
-                    } else {
-                        if (pendingTrackerReset.getAndSet(false)) {
-                            tracker.reset()
+                        nowRawMs < suppressLimit -> {
+                            wasSuppressed = true
+                            tracker.feedSuppressedHop(hopBuffer)
+                            tracker.currentRms
                         }
-                        tracker.processHop(hopBuffer, timestampMs)
-                        tracker.currentRms
+                        else -> {
+                            if (wasSuppressed) {
+                                wasSuppressed = false
+                                tracker.clearNoteStateKeepBuffers()
+                            }
+                            if (pendingTrackerReset.getAndSet(false)) {
+                                tracker.reset()
+                            }
+                            tracker.processHop(hopBuffer, timestampMs)
+                            tracker.currentRms
+                        }
                     }
 
-                    val nowMs = SystemClock.elapsedRealtimeNanos() / 1_000_000L
-                    if (nowMs - lastUiEmitMs >= UI_EMIT_INTERVAL_MS) {
-                        lastUiEmitMs = nowMs
+                    if (nowRawMs - lastUiEmitMs >= UI_EMIT_INTERVAL_MS) {
+                        lastUiEmitMs = nowRawMs
                         val dbFs = if (displayRms > 1e-6f) {
                             (20f * log10(displayRms)).coerceIn(-80f, 0f)
                         } else {
                             -80f
                         }
-                        val estimate = tracker.currentPitchEstimate
-                        val activeSet = tracker.currentMidis.ifEmpty {
-                            estimate?.midiNote?.let(::setOf) ?: emptySet()
+                        val estimate = if (nowRawMs < suppressLimit) null else tracker.currentPitchEstimate
+                        val activeSet = if (nowRawMs < suppressLimit) {
+                            emptySet()
+                        } else {
+                            tracker.currentMidis.ifEmpty {
+                                estimate?.midiNote?.let(::setOf) ?: emptySet()
+                            }
+                        }
+                        val centsOffset = estimate?.let { est ->
+                            val targetFreq = MidiUtils.midiToFrequency(est.midiNote)
+                            if (est.frequencyHz > 0f && targetFreq > 0.0) {
+                                (1200.0 * ln(est.frequencyHz.toDouble() / targetFreq) / LN_2)
+                                    .roundToInt()
+                                    .coerceIn(-50, 50)
+                            } else {
+                                null
+                            }
                         }
                         onMonitorUpdate(
                             AudioMonitorSnapshot(
@@ -193,9 +250,10 @@ class AudioCaptureEngine(
                                 dbFs = dbFs,
                                 onsetThreshold = tracker.currentOnsetThreshold,
                                 offsetThreshold = tracker.currentOffsetThreshold,
-                                liveMidi = tracker.currentMidi ?: estimate?.midiNote,
+                                liveMidi = if (nowRawMs < suppressLimit) null else (tracker.currentMidi ?: estimate?.midiNote),
                                 liveMidis = activeSet,
                                 liveFrequencyHz = estimate?.frequencyHz,
+                                liveCentsOffset = centsOffset,
                                 liveConfidence = estimate?.confidence,
                                 activeAudioSourceLabel = activeSourceLabel
                             )
@@ -232,6 +290,7 @@ class AudioCaptureEngine(
     fun stop() {
         isCalibrating.set(false)
         calibrationCallback = null
+        suppressDetectionUntilMs.set(0L)
         isRunning.set(false)
         val thread = captureThread
         captureThread = null
@@ -262,7 +321,6 @@ class AudioCaptureEngine(
         isCalibrating.set(false)
         val sorted = calibrationSamples.sorted()
         val measured = if (sorted.isNotEmpty()) {
-            // 75th percentile protects against brief ambient spikes while tracking room noise floor
             sorted[(sorted.size * 3) / 4]
         } else {
             0.002f
@@ -280,48 +338,53 @@ class AudioCaptureEngine(
 
     @SuppressLint("MissingPermission")
     private fun createAudioRecord(): SelectedAudioRecord? {
-        val minBufferBytes = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_FLOAT
-        )
-        if (minBufferBytes <= 0) return null
-        val bufferBytes = max(minBufferBytes, HOP_SIZE * 4 * 8)
-
+        // Moderate linear gain paired with soft-knee limiting avoids close-range hard clipping on pianos
         val candidates = when (sourceMode) {
             MicSourceMode.RAW -> buildList {
                 if (supportsUnprocessedSource()) {
-                    add(SourceCandidate(MediaRecorder.AudioSource.UNPROCESSED, 6.0f, "Unprocessed +6x"))
+                    add(SourceCandidate(MediaRecorder.AudioSource.UNPROCESSED, 2.4f, "Unprocessed 48kHz"))
                 }
-                add(SourceCandidate(MediaRecorder.AudioSource.VOICE_RECOGNITION, 1.5f, "Voice Recognition +1.5x"))
+                add(SourceCandidate(MediaRecorder.AudioSource.VOICE_RECOGNITION, 1.2f, "Voice Rec 48kHz"))
                 add(SourceCandidate(MediaRecorder.AudioSource.MIC, 1.0f, "Standard Mic"))
             }
             MicSourceMode.STANDARD -> listOf(
-                SourceCandidate(MediaRecorder.AudioSource.MIC, 1.0f, "Standard Mic"),
-                SourceCandidate(MediaRecorder.AudioSource.VOICE_RECOGNITION, 1.2f, "Voice Recognition")
+                SourceCandidate(MediaRecorder.AudioSource.VOICE_RECOGNITION, 1.15f, "Clean Mic 48kHz"),
+                SourceCandidate(MediaRecorder.AudioSource.MIC, 1.0f, "Standard Mic")
             )
         }
 
-        val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-            .setSampleRate(SAMPLE_RATE)
-            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-            .build()
+        val encodings = intArrayOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT)
+        for (encoding in encodings) {
+            val minBufferBytes = AudioRecord.getMinBufferSize(
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                encoding
+            )
+            if (minBufferBytes <= 0) continue
+            val bytesPerSample = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
+            val bufferBytes = max(minBufferBytes, HOP_SIZE * bytesPerSample * 8)
 
-        for (candidate in candidates) {
-            val record = try {
-                AudioRecord.Builder()
-                    .setAudioSource(candidate.audioSource)
-                    .setAudioFormat(format)
-                    .setBufferSizeInBytes(bufferBytes)
-                    .build()
-            } catch (_: Throwable) {
-                null
+            val format = AudioFormat.Builder()
+                .setEncoding(encoding)
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                .build()
+
+            for (candidate in candidates) {
+                val record = try {
+                    AudioRecord.Builder()
+                        .setAudioSource(candidate.audioSource)
+                        .setAudioFormat(format)
+                        .setBufferSizeInBytes(bufferBytes)
+                        .build()
+                } catch (_: Throwable) {
+                    null
+                }
+                if (record != null && record.state == AudioRecord.STATE_INITIALIZED) {
+                    return SelectedAudioRecord(record, encoding, candidate.digitalGain, candidate.label)
+                }
+                record?.release()
             }
-            if (record != null && record.state == AudioRecord.STATE_INITIALIZED) {
-                return SelectedAudioRecord(record, candidate.digitalGain, candidate.label)
-            }
-            record?.release()
         }
         return null
     }
@@ -329,9 +392,9 @@ class AudioCaptureEngine(
     companion object {
         const val SAMPLE_RATE = 48_000
         const val HOP_SIZE = 256
-        private const val INPUT_LATENCY_MS = 15L
+        private const val INPUT_LATENCY_MS = 18L
         private const val CALIBRATION_HOPS = 280 // ~1.5 seconds
-        private const val UI_EMIT_INTERVAL_MS = 60L
-        private const val DC_BLOCK_ALPHA = 0.995f
+        private const val UI_EMIT_INTERVAL_MS = 50L
+        private val LN_2 = ln(2.0)
     }
 }

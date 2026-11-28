@@ -441,20 +441,28 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
 
         sessionJob = viewModelScope.launch {
             var lastCountInBeatTriggered = 0
-            var hasSwitchedToCapture = false
+            var hasStoppedCountInSynth = false
 
             try {
-                withContext(Dispatchers.IO) {
-                    captureEngine.stop()
+                // Keep AudioRecord open and warmed up throughout count-in so Beat 1 suffers
+                // zero Android audio HAL startup latency; suppress click bleed until Beat 4 clears.
+                val micStarted = withContext(Dispatchers.IO) {
                     synthesizer.ensureStarted()
+                    captureEngine.start()
                 }
-                delay(120L)
+                if (!isActive) return@launch
+                if (!micStarted) {
+                    _uiState.update { it.copy(statusMessage = "Could not open microphone.") }
+                    return@launch
+                }
+                delay(90L)
                 if (!isActive) return@launch
 
                 val countInStartMs = nowMs()
                 val exerciseStartMs = countInStartMs + (countInBeats * msPerBeat).roundToLong()
-                val beat4ClearanceMs = minOf(240L, (msPerBeat * 0.42).roundToLong())
+                val beat4ClearanceMs = minOf(190L, (msPerBeat * 0.36).roundToLong())
                 val beat4ClickDoneMs = countInStartMs + ((countInBeats - 1) * msPerBeat).roundToLong() + beat4ClearanceMs
+                captureEngine.suppressOnsetsUntil(beat4ClickDoneMs)
 
                 val judge = ExerciseJudge(exercise = exercise, bpm = bpm, exerciseStartMs = exerciseStartMs)
                 activeJudge = judge
@@ -474,25 +482,20 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                     val beatPos = ((now - exerciseStartMs) / msPerBeat).toFloat()
                     val phase = if (now < exerciseStartMs) SessionPhase.COUNT_IN else SessionPhase.PLAYING
 
-                    if (!hasSwitchedToCapture &&
+                    if (!hasStoppedCountInSynth &&
                         ((lastCountInBeatTriggered >= countInBeats && now >= beat4ClickDoneMs) || phase == SessionPhase.PLAYING)
                     ) {
-                        hasSwitchedToCapture = true
-                        val micStarted = withContext(Dispatchers.IO) {
+                        hasStoppedCountInSynth = true
+                        captureEngine.suppressOnsetsUntil(0L)
+                        launch(Dispatchers.IO) {
                             synthesizer.stop()
-                            captureEngine.start()
-                        }
-                        if (!isActive) break
-                        if (!micStarted) {
-                            _uiState.update { it.copy(statusMessage = "Could not open microphone.") }
-                            break
                         }
                     }
 
                     if (phase == SessionPhase.COUNT_IN) {
                         val elapsedCountInBeats = ((now - countInStartMs) / msPerBeat).toInt() + 1
                         val clampedCountIn = elapsedCountInBeats.coerceIn(1, countInBeats)
-                        if (!hasSwitchedToCapture && clampedCountIn > lastCountInBeatTriggered) {
+                        if (!hasStoppedCountInSynth && clampedCountIn > lastCountInBeatTriggered) {
                             lastCountInBeatTriggered = clampedCountIn
                             synthesizer.triggerMetronome(accent = clampedCountIn == 1)
                         }
@@ -557,6 +560,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                     delay(16L)
                 }
             } finally {
+                captureEngine.suppressOnsetsUntil(0L)
                 synthesizer.stop()
                 val phaseAtExit = _uiState.value.phase
                 if (phaseAtExit == SessionPhase.COUNT_IN || phaseAtExit == SessionPhase.PLAYING) {
@@ -575,6 +579,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
         sessionJob = null
         activeJudge = null
         judgeAcceptWindowStartMs = Long.MAX_VALUE
+        captureEngine.suppressOnsetsUntil(0L)
         synthesizer.stop()
         _uiState.update { state ->
             val (firstRight, firstLeft) = initialExpectedTargets(state.selectedExercise)

@@ -1,12 +1,17 @@
 package dev.lofrancolabs.pianopiano.audio
 
 import dev.lofrancolabs.pianopiano.model.MicSensitivity
+import dev.lofrancolabs.pianopiano.model.MidiUtils
 import kotlin.math.max
+import kotlin.math.min
 
 /**
- * Tracks note onset (hammer strike), settles through the transient (~32–53 ms),
- * locks pitch via multi-frame YIN consensus voting (or FFT harmonic peeling in polyphonic mode),
- * and tracks damper release or repeated strikes.
+ * High-accuracy acoustic piano onset, pitch, and sustain tracker:
+ * - Uses 21.3 ms (1024-sample) smooth RMS + SuperFlux positive spectral flux to detect both
+ *   percussive hammer strikes (even soft repeated notes or quieter legato notes over reverb)
+ *   and smooth swells while completely ignoring two-note / unison-string amplitude beating.
+ * - Evaluates post-onset clean audio slices so pre-onset audio never bleeds into new pitch votes.
+ * - Continuously adapts ambient noise floor over slow quiet windows while honoring calibration.
  */
 class OnsetEnvelopeTracker(
     private val sampleRate: Int = 48_000,
@@ -125,9 +130,11 @@ class OnsetEnvelopeTracker(
     private val analysisWindow = FloatArray(windowSize)
     private val polyWindowSize = polyDetector.windowSize
     private val polyWindow = FloatArray(polyWindowSize)
+    private val fluxDetector = SpectralFluxDetector(sampleRate = sampleRate)
 
     private var state = State.IDLE
-    private var noiseFloorRms = 0.002f
+    private var calibratedNoiseFloorRms = 0.002f
+    private var adaptiveNoiseFloorRms = 0.002f
     private var sensitivityMultiplier = MicSensitivity.NORMAL.thresholdMultiplier
 
     @Volatile
@@ -139,7 +146,11 @@ class OnsetEnvelopeTracker(
     var currentOffsetThreshold: Float = 0.003f
         private set
 
-    private var prevRms = 0f
+    private var totalHopsProcessed = 0
+    private var fluxHopCounter = 0
+    private var prevHopRms = 0f
+    private var prevSmoothRms = 0f
+    private var smoothRiseStreak = 0
     private var activePeakRms = 0f
     private var settleHops = 0
     private var hopsSinceOnset = 0
@@ -152,9 +163,12 @@ class OnsetEnvelopeTracker(
     private var latestStableConsensus: ConsensusResult? = null
     private val liveVoteRing = PitchVoteRing(LIVE_VOTE_WINDOW_SIZE)
     private val attackVoteRing = PitchVoteRing(ATTACK_VOTE_WINDOW_SIZE)
-    private val rmsHistory = FloatArray(REATTACK_HISTORY_HOPS)
-    private var rmsHistoryIndex = 0
-    private var rmsHistoryCount = 0
+    private val hopRmsHistory = FloatArray(HOP_RMS_HISTORY_HOPS)
+    private var hopRmsHistoryIndex = 0
+    private var hopRmsHistoryCount = 0
+    private val smoothRmsHistory = FloatArray(REATTACK_HISTORY_HOPS)
+    private var smoothRmsHistoryIndex = 0
+    private var smoothRmsHistoryCount = 0
 
     // Polyphonic state
     private val activePolyMidis = mutableSetOf<Int>()
@@ -186,22 +200,39 @@ class OnsetEnvelopeTracker(
     }
 
     fun setNoiseFloor(measuredNoiseRms: Float) {
-        noiseFloorRms = measuredNoiseRms.coerceIn(0.001f, 0.05f)
+        val clamped = measuredNoiseRms.coerceIn(0.0008f, 0.05f)
+        calibratedNoiseFloorRms = clamped
+        adaptiveNoiseFloorRms = clamped
         recomputeThresholds()
     }
 
-    fun getNoiseFloor(): Float = noiseFloorRms
+    fun getNoiseFloor(): Float = adaptiveNoiseFloorRms
 
     fun setPolyphonicMode(enabled: Boolean) {
         requestedPolyphonicMode = enabled
     }
 
-    fun reset() {
-        analysisWindow.fill(0f)
-        polyWindow.fill(0f)
+    /**
+     * Shifts incoming samples through the sliding buffers while count-in clicks are suppressed,
+     * keeping AudioRecord and window history warm without triggering note events.
+     */
+    fun feedSuppressedHop(hopSamples: FloatArray) {
+        if (hopSamples.size != hopSize) return
+        shiftWindows(hopSamples)
+        fluxHopCounter++
+        if (fluxHopCounter >= FLUX_HOP_INTERVAL) {
+            fluxHopCounter = 0
+            fluxDetector.updateAndCheckOnset(analysisWindow, sensitivityMultiplier)
+        }
+        currentRms = YinPitchDetector.computeRms(hopSamples, hopSize)
+    }
+
+    /**
+     * Resets note/onset state at the end of count-in suppression without zeroing the warmed-up
+     * sliding audio buffers.
+     */
+    fun clearNoteStateKeepBuffers() {
         state = State.IDLE
-        prevRms = 0f
-        activePeakRms = 0f
         settleHops = 0
         hopsSinceOnset = 0
         quietHops = 0
@@ -213,7 +244,7 @@ class OnsetEnvelopeTracker(
         latestStableConsensus = null
         liveVoteRing.clear()
         attackVoteRing.clear()
-        resetRmsHistory()
+        resetSmoothRmsHistory()
         activePolyMidis.clear()
         polyConfirmCounts.fill(0)
         polyAbsentCounts.fill(0)
@@ -223,10 +254,25 @@ class OnsetEnvelopeTracker(
         polyLeadReachedHop = -1
         polyReattackScanRemaining = 0
         polyReattackNewNoteDetected = false
-        currentRms = 0f
         currentMidi = null
         currentMidis = emptySet()
         currentPitchEstimate = null
+    }
+
+    fun reset() {
+        analysisWindow.fill(0f)
+        polyWindow.fill(0f)
+        fluxDetector.reset()
+        totalHopsProcessed = 0
+        fluxHopCounter = 0
+        prevHopRms = 0f
+        prevSmoothRms = 0f
+        smoothRiseStreak = 0
+        activePeakRms = 0f
+        adaptiveNoiseFloorRms = calibratedNoiseFloorRms
+        recomputeThresholds()
+        currentRms = 0f
+        clearNoteStateKeepBuffers()
     }
 
     fun processHop(hopSamples: FloatArray, timestampMs: Long) {
@@ -237,33 +283,71 @@ class OnsetEnvelopeTracker(
             reset()
         }
 
-        // Shift sliding analysis buffers
+        shiftWindows(hopSamples)
+        totalHopsProcessed++
+
+        val hopRms = YinPitchDetector.computeRms(hopSamples, hopSize)
+        val smoothSamples = min(totalHopsProcessed * hopSize, SMOOTH_RMS_WINDOW_SAMPLES)
+        val smoothRms = YinPitchDetector.computeRms(
+            samples = analysisWindow,
+            count = smoothSamples,
+            startOffset = windowSize - smoothSamples
+        )
+        val minRecentHopRms = recentMinHopRms()
+        val minRecentSmoothRms = recentMinSmoothRms()
+        currentRms = hopRms
+
+        if (smoothRms > prevSmoothRms * 1.03f) {
+            smoothRiseStreak++
+        } else if (smoothRms < prevSmoothRms * 0.99f) {
+            smoothRiseStreak = 0
+        }
+
+        var fluxOnsetThisHop = false
+        fluxHopCounter++
+        if (fluxHopCounter >= FLUX_HOP_INTERVAL && totalHopsProcessed >= 4) {
+            fluxHopCounter = 0
+            fluxOnsetThisHop = fluxDetector.updateAndCheckOnset(analysisWindow, sensitivityMultiplier)
+        }
+
+        if (polyphonicEnabled) {
+            processPolyphonicHop(hopRms, smoothRms, minRecentHopRms, minRecentSmoothRms, fluxOnsetThisHop, timestampMs)
+        } else {
+            processMonophonicHop(hopRms, smoothRms, minRecentHopRms, minRecentSmoothRms, fluxOnsetThisHop, timestampMs)
+        }
+
+        prevHopRms = hopRms
+        prevSmoothRms = smoothRms
+        recordHopRms(hopRms)
+        recordSmoothRms(smoothRms)
+    }
+
+    private fun shiftWindows(hopSamples: FloatArray) {
         System.arraycopy(analysisWindow, hopSize, analysisWindow, 0, windowSize - hopSize)
         System.arraycopy(hopSamples, 0, analysisWindow, windowSize - hopSize, hopSize)
         System.arraycopy(polyWindow, hopSize, polyWindow, 0, polyWindowSize - hopSize)
         System.arraycopy(hopSamples, 0, polyWindow, polyWindowSize - hopSize, hopSize)
-
-        val rms = YinPitchDetector.computeRms(hopSamples, hopSize)
-        val minRecentRms = recentMinRms()
-        currentRms = rms
-
-        if (polyphonicEnabled) {
-            processPolyphonicHop(rms, minRecentRms, timestampMs)
-        } else {
-            processMonophonicHop(rms, minRecentRms, timestampMs)
-        }
     }
 
-    private fun processMonophonicHop(rms: Float, minRecentRms: Float, timestampMs: Long) {
-        val liveGate = max(currentOffsetThreshold * 0.65f, 0.002f)
+    private fun processMonophonicHop(
+        hopRms: Float,
+        smoothRms: Float,
+        minRecentHopRms: Float,
+        minRecentSmoothRms: Float,
+        fluxOnsetThisHop: Boolean,
+        timestampMs: Long
+    ) {
+        val liveGate = max(currentOffsetThreshold * 0.65f, 0.0018f)
         var didSampleLiveThisHop = false
-        if (rms >= liveGate) {
+
+        if (hopRms >= liveGate) {
             livePitchQuietHops = 0
             livePitchHopCounter++
             if (livePitchHopCounter >= LIVE_PITCH_HOP_INTERVAL) {
                 livePitchHopCounter = 0
                 didSampleLiveThisHop = true
-                val rawEstimate = pitchDetector.detect(analysisWindow)
+                val liveValidLen = min(totalHopsProcessed * hopSize, windowSize).coerceAtLeast(1536)
+                val rawEstimate = pitchDetector.detect(analysisWindow, validLength = liveValidLen)
                 liveVoteRing.add(rawEstimate)
                 val liveConsensus = liveVoteRing.consensus(
                     minVotes = LIVE_CONSENSUS_MIN_VOTES,
@@ -280,12 +364,14 @@ class OnsetEnvelopeTracker(
                     latestStableConsensus = null
                     if (liveVoteRing.validCount() == 0) {
                         currentPitchEstimate = null
+                        updateAmbientNoiseFloor(smoothRms, isQuietOrUnpitched = state == State.IDLE)
                     }
                 }
             }
         } else {
             livePitchHopCounter = 0
             livePitchQuietHops++
+            updateAmbientNoiseFloor(smoothRms, isQuietOrUnpitched = state == State.IDLE)
             if (livePitchQuietHops >= QUIET_HOPS_TO_RELEASE) {
                 liveVoteRing.clear()
                 currentPitchEstimate = null
@@ -293,25 +379,28 @@ class OnsetEnvelopeTracker(
             }
         }
 
+        val effectiveAttackRms = max(hopRms, smoothRms)
+        val reattackTriggered = isReattack(hopRms, smoothRms, minRecentHopRms, minRecentSmoothRms, fluxOnsetThisHop)
+
         when (state) {
             State.IDLE -> {
-                if (rms < currentOffsetThreshold) {
+                if (hopRms < currentOffsetThreshold) {
                     waitForQuietAfterReject = false
                 }
                 val stable = latestStableConsensus
-                if (rms >= currentOnsetThreshold &&
-                    (!waitForQuietAfterReject || isMultiHopReattack(rms, minRecentRms))
+                if (effectiveAttackRms >= currentOnsetThreshold &&
+                    (!waitForQuietAfterReject || reattackTriggered)
                 ) {
                     state = State.ATTACK_SETTLING
                     pendingOnsetMs = timestampMs
-                    activePeakRms = rms
+                    activePeakRms = smoothRms
                     settleHops = 1
                     hopsSinceOnset = 1
                     quietHops = 0
                     attackVoteRing.clear()
-                    resetRmsHistory()
+                    resetSmoothRmsHistory()
                 } else if (waitForQuietAfterReject &&
-                    rms >= currentOnsetThreshold &&
+                    effectiveAttackRms >= currentOnsetThreshold &&
                     stable != null &&
                     stable.voteCount >= RECOVERY_MIN_VOTES &&
                     stable.weightShare >= RECOVERY_MIN_SHARE
@@ -320,12 +409,12 @@ class OnsetEnvelopeTracker(
                     currentMidi = stable.estimate.midiNote
                     currentMidis = setOf(activeMidi)
                     currentPitchEstimate = stable.estimate
-                    activePeakRms = rms
+                    activePeakRms = smoothRms
                     state = State.SUSTAINING
                     waitForQuietAfterReject = false
                     hopsSinceOnset = 0
                     quietHops = 0
-                    resetRmsHistory()
+                    resetSmoothRmsHistory()
                     onNoteOn(activeMidi, timestampMs)
                 }
             }
@@ -333,8 +422,8 @@ class OnsetEnvelopeTracker(
             State.ATTACK_SETTLING -> {
                 settleHops++
                 hopsSinceOnset++
-                activePeakRms = max(activePeakRms, rms)
-                if (rms < currentOffsetThreshold * 0.7f && settleHops >= 6) {
+                activePeakRms = max(activePeakRms, smoothRms)
+                if (hopRms < currentOffsetThreshold * 0.7f && smoothRms < currentOffsetThreshold && settleHops >= 6) {
                     state = State.IDLE
                     waitForQuietAfterReject = false
                     currentMidi = null
@@ -343,13 +432,16 @@ class OnsetEnvelopeTracker(
                 } else if (settleHops >= SETTLE_SKIP_HOPS &&
                     (settleHops - SETTLE_SKIP_HOPS) % ATTACK_SAMPLE_HOP_INTERVAL == 0
                 ) {
-                    val est = pitchDetector.detect(analysisWindow)
+                    // Analyze ONLY post-onset samples (skipping initial hammer click hop once enough audio arrived)
+                    val cleanHops = if (hopsSinceOnset >= 7) hopsSinceOnset - 1 else hopsSinceOnset
+                    val validAttackSamples = (cleanHops * hopSize).coerceIn(1536, windowSize)
+                    val est = pitchDetector.detect(analysisWindow, validLength = validAttackSamples)
                     attackVoteRing.add(est)
                     var locked = attackVoteRing.consensus(
                         minVotes = ATTACK_CONFIRM_VOTES,
                         minWeightShare = ATTACK_CONFIRM_SHARE
                     )
-                    if (locked == null && settleHops >= 14) {
+                    if (locked == null && settleHops >= 13) {
                         locked = attackVoteRing.consensus(
                             minVotes = 2,
                             minWeightShare = ATTACK_FALLBACK_SHARE
@@ -357,7 +449,7 @@ class OnsetEnvelopeTracker(
                     }
                     if (locked != null) {
                         currentPitchEstimate = locked.estimate
-                        liveVoteRing.seed(locked.estimate, ATTACK_CONFIRM_VOTES)
+                        liveVoteRing.seed(locked.estimate, LIVE_CONSENSUS_MIN_VOTES)
                         activeMidi = locked.estimate.midiNote
                         currentMidi = locked.estimate.midiNote
                         currentMidis = setOf(activeMidi)
@@ -365,7 +457,7 @@ class OnsetEnvelopeTracker(
                         waitForQuietAfterReject = false
                         quietHops = 0
                         attackVoteRing.clear()
-                        resetRmsHistory()
+                        resetSmoothRmsHistory()
                         onNoteOn(locked.estimate.midiNote, pendingOnsetMs)
                     } else if (settleHops >= MAX_SETTLE_HOPS) {
                         state = State.IDLE
@@ -385,10 +477,15 @@ class OnsetEnvelopeTracker(
 
             State.SUSTAINING -> {
                 hopsSinceOnset++
-                activePeakRms = max(activePeakRms, rms)
+                activePeakRms = max(activePeakRms, smoothRms)
 
-                // 1) Check energy decay (damper release)
-                if (rms < currentOffsetThreshold) {
+                // 1) Damper release: either below absolute offset floor OR dropped >27 dB below peak
+                //    and below onset threshold (handles lively room resonance close to the piano)
+                val dynamicReleaseFloor = max(
+                    currentOffsetThreshold,
+                    min(activePeakRms * 0.042f, currentOnsetThreshold * 0.80f)
+                )
+                if (hopRms < dynamicReleaseFloor && smoothRms < dynamicReleaseFloor * 1.15f) {
                     quietHops++
                     if (quietHops >= QUIET_HOPS_TO_RELEASE) {
                         val releasedMidi = activeMidi
@@ -398,16 +495,14 @@ class OnsetEnvelopeTracker(
                         state = State.IDLE
                         waitForQuietAfterReject = false
                         onNoteOff(releasedMidi, timestampMs)
-                        prevRms = rms
-                        recordRms(rms)
                         return
                     }
                 } else {
                     quietHops = 0
                 }
 
-                // 2) Check multi-hop re-attack swell (same key struck again or sharper louder note)
-                if (hopsSinceOnset >= MIN_NOTE_LENGTH_HOPS && isMultiHopReattack(rms, minRecentRms)) {
+                // 2) Re-attack (repeated key strike via SuperFlux/envelope swell, or softer new hammer strike)
+                if (hopsSinceOnset >= MIN_NOTE_LENGTH_HOPS && reattackTriggered) {
                     val prevMidi = activeMidi
                     activeMidi = -1
                     currentMidi = null
@@ -415,22 +510,20 @@ class OnsetEnvelopeTracker(
                     onNoteOff(prevMidi, timestampMs)
                     state = State.ATTACK_SETTLING
                     pendingOnsetMs = timestampMs
-                    activePeakRms = rms
+                    activePeakRms = smoothRms
                     settleHops = 1
                     hopsSinceOnset = 1
                     quietHops = 0
                     waitForQuietAfterReject = false
                     liveVoteRing.clear()
                     attackVoteRing.clear()
-                    resetRmsHistory()
-                    prevRms = rms
-                    recordRms(rms)
+                    resetSmoothRmsHistory()
                     return
                 }
 
-                // 3) Check debounced consensus legato pitch change
+                // 3) Fast consensus legato pitch change (~64 ms) when playing smoothly without percussive spike
                 if (hopsSinceOnset >= MIN_LEGATO_HOPS &&
-                    rms >= currentOffsetThreshold &&
+                    hopRms >= currentOffsetThreshold &&
                     didSampleLiveThisHop
                 ) {
                     val legatoConsensus = liveVoteRing.consensus(
@@ -441,51 +534,89 @@ class OnsetEnvelopeTracker(
                         legatoConsensus.estimate.confidence >= LEGATO_MIN_CONFIDENCE &&
                         legatoConsensus.estimate.midiNote != activeMidi
                     ) {
-                        val isOctaveUpDecay =
-                            legatoConsensus.estimate.midiNote == activeMidi + 12 &&
-                                rms < activePeakRms * OCTAVE_DECAY_RMS_RATIO
-                        if (!isOctaveUpDecay) {
+                        val candidateMidi = legatoConsensus.estimate.midiNote
+                        val isOvertonesDecay =
+                            (candidateMidi == activeMidi + 12 || candidateMidi == activeMidi + 19) &&
+                                smoothRms < activePeakRms * OCTAVE_DECAY_RMS_RATIO
+                        if (!isOvertonesDecay) {
                             val prevMidi = activeMidi
-                            val newMidi = legatoConsensus.estimate.midiNote
                             onNoteOff(prevMidi, timestampMs)
-                            activeMidi = newMidi
-                            currentMidi = newMidi
-                            currentMidis = setOf(newMidi)
+                            activeMidi = candidateMidi
+                            currentMidi = candidateMidi
+                            currentMidis = setOf(candidateMidi)
                             currentPitchEstimate = legatoConsensus.estimate
-                            activePeakRms = rms
+                            activePeakRms = smoothRms
                             hopsSinceOnset = 0
-                            resetRmsHistory()
-                            onNoteOn(newMidi, max(0L, timestampMs - 40L))
+                            resetSmoothRmsHistory()
+                            onNoteOn(candidateMidi, max(0L, timestampMs - 32L))
                         }
                     }
                 }
             }
         }
-
-        prevRms = rms
-        recordRms(rms)
     }
 
-    private fun processPolyphonicHop(rms: Float, minRecentRms: Float, timestampMs: Long) {
+    private fun processPolyphonicHop(
+        hopRms: Float,
+        smoothRms: Float,
+        minRecentHopRms: Float,
+        minRecentSmoothRms: Float,
+        fluxOnsetThisHop: Boolean,
+        timestampMs: Long
+    ) {
+        val liveGate = max(currentOffsetThreshold * 0.65f, 0.0018f)
+        if (state == State.IDLE) {
+            if (hopRms >= liveGate) {
+                livePitchQuietHops = 0
+                livePitchHopCounter++
+                if (livePitchHopCounter >= LIVE_PITCH_HOP_INTERVAL) {
+                    livePitchHopCounter = 0
+                    val validSamples = min(totalHopsProcessed * hopSize, polyWindowSize).coerceAtLeast(2048)
+                    val detected = polyDetector.detectChords(polyWindow, maxNotes = 2, validSamples = validSamples)
+                    if (detected.isNotEmpty()) {
+                        currentPitchEstimate = detected.last()
+                        currentMidis = detected.map { it.midiNote }.toSet()
+                        currentMidi = detected.last().midiNote
+                    } else {
+                        updateAmbientNoiseFloor(smoothRms, isQuietOrUnpitched = true)
+                    }
+                }
+            } else {
+                livePitchHopCounter = 0
+                livePitchQuietHops++
+                updateAmbientNoiseFloor(smoothRms, isQuietOrUnpitched = true)
+                if (livePitchQuietHops >= QUIET_HOPS_TO_RELEASE) {
+                    currentPitchEstimate = null
+                    currentMidi = null
+                    currentMidis = emptySet()
+                }
+            }
+        }
+
+        val effectiveAttackRms = max(hopRms, smoothRms)
+        val reattackTriggered = isReattack(hopRms, smoothRms, minRecentHopRms, minRecentSmoothRms, fluxOnsetThisHop)
+
         when (state) {
             State.IDLE -> {
-                if (rms >= currentOnsetThreshold) {
+                if (effectiveAttackRms >= currentOnsetThreshold) {
                     state = State.ATTACK_SETTLING
                     pendingOnsetMs = timestampMs
+                    activePeakRms = smoothRms
                     settleHops = 1
                     hopsSinceOnset = 1
                     quietHops = 0
                     polyLeadReachedHop = -1
                     polyAttackVotes.fill(0)
                     polyAttackConfSums.fill(0f)
-                    resetRmsHistory()
+                    resetSmoothRmsHistory()
                 }
             }
 
             State.ATTACK_SETTLING -> {
                 settleHops++
                 hopsSinceOnset++
-                if (rms < currentOffsetThreshold * 0.7f && settleHops >= 6) {
+                activePeakRms = max(activePeakRms, smoothRms)
+                if (hopRms < currentOffsetThreshold * 0.7f && smoothRms < currentOffsetThreshold && settleHops >= 6) {
                     state = State.IDLE
                     polyAttackVotes.fill(0)
                     polyAttackConfSums.fill(0f)
@@ -495,7 +626,13 @@ class OnsetEnvelopeTracker(
                 } else if (settleHops >= POLY_SETTLE_SKIP_HOPS &&
                     (settleHops - POLY_SETTLE_SKIP_HOPS) % ATTACK_SAMPLE_HOP_INTERVAL == 0
                 ) {
-                    val detected = polyDetector.detectChords(polyWindow, maxNotes = 2)
+                    // Use ONLY post-onset samples (excluding pre-onset audio and initial hammer click hop)
+                    val cleanPolySamples = ((hopsSinceOnset - 1) * hopSize).coerceIn(2048, polyWindowSize)
+                    val detected = polyDetector.detectChords(
+                        samples = polyWindow,
+                        maxNotes = 2,
+                        validSamples = cleanPolySamples
+                    )
                     for (est in detected) {
                         val m = est.midiNote
                         if (m in POLY_MIN_MIDI..POLY_MAX_MIDI) {
@@ -546,8 +683,13 @@ class OnsetEnvelopeTracker(
 
             State.SUSTAINING -> {
                 hopsSinceOnset++
+                activePeakRms = max(activePeakRms, smoothRms)
 
-                if (rms < currentOffsetThreshold) {
+                val dynamicReleaseFloor = max(
+                    currentOffsetThreshold,
+                    min(activePeakRms * 0.042f, currentOnsetThreshold * 0.80f)
+                )
+                if (hopRms < dynamicReleaseFloor && smoothRms < dynamicReleaseFloor * 1.15f) {
                     quietHops++
                     if (quietHops >= QUIET_HOPS_TO_RELEASE) {
                         val toRelease = activePolyMidis.sorted()
@@ -562,8 +704,6 @@ class OnsetEnvelopeTracker(
                         for (midi in toRelease) {
                             onNoteOff(midi, timestampMs)
                         }
-                        prevRms = rms
-                        recordRms(rms)
                         return
                     }
                 } else {
@@ -573,13 +713,13 @@ class OnsetEnvelopeTracker(
                 // Trigger brisk scan on new strike over sustained bass (without dropping sustained bass note)
                 if (hopsSinceOnset >= MIN_NOTE_LENGTH_HOPS &&
                     polyReattackScanRemaining == 0 &&
-                    isMultiHopReattack(rms, minRecentRms)
+                    reattackTriggered
                 ) {
                     polyReattackScanRemaining = POLY_REATTACK_SCAN_HOPS
                     polyReattackNewNoteDetected = false
                     pendingOnsetMs = timestampMs
                     hopsSinceOnset = 0
-                    resetRmsHistory()
+                    resetSmoothRmsHistory()
                 }
 
                 val isReattackTick = polyReattackScanRemaining > 0 && (polyReattackScanRemaining % 2 == 0)
@@ -588,13 +728,22 @@ class OnsetEnvelopeTracker(
                 }
 
                 polySampleCounter++
-                val isRegularTick = polySampleCounter >= LIVE_PITCH_HOP_INTERVAL
+                val isRegularTick = polySampleCounter >= POLY_SUSTAIN_HOP_INTERVAL
                 if (isRegularTick) {
                     polySampleCounter = 0
                 }
 
-                if ((isRegularTick || isReattackTick) && rms >= currentOffsetThreshold) {
-                    val detected = polyDetector.detectChords(polyWindow, maxNotes = 2)
+                if ((isRegularTick || isReattackTick) && hopRms >= currentOffsetThreshold) {
+                    val scanSamples = if (polyReattackScanRemaining > 0) {
+                        max(2560, min(polyWindowSize, (hopsSinceOnset + 8) * hopSize))
+                    } else {
+                        polyWindowSize
+                    }
+                    val detected = polyDetector.detectChords(
+                        samples = polyWindow,
+                        maxNotes = 2,
+                        validSamples = scanSamples
+                    )
                     val requiredConfirm = if (polyReattackScanRemaining > 0 || isReattackTick) 2 else POLY_SUSTAIN_CONFIRM_COUNT
                     var updated = false
 
@@ -607,7 +756,7 @@ class OnsetEnvelopeTracker(
                                 activePolyMidis.add(m)
                                 polyReattackNewNoteDetected = true
                                 updated = true
-                                val onsetTs = if (polyReattackScanRemaining > 0) pendingOnsetMs else max(0L, timestampMs - 30L)
+                                val onsetTs = if (polyReattackScanRemaining > 0) pendingOnsetMs else max(0L, timestampMs - 28L)
                                 onNoteOn(m, onsetTs)
                             }
                         } else {
@@ -623,7 +772,7 @@ class OnsetEnvelopeTracker(
                         }
                     }
 
-                    // If an amplitude re-attack finished scanning with no new pitch (same melody note re-struck),
+                    // If a genuine strike finished scanning with no pitch change (same melody note re-struck),
                     // re-trigger the upper active voice without disturbing any held lower bass voice.
                     if (isReattackTick && polyReattackScanRemaining == 0 && !polyReattackNewNoteDetected) {
                         val repeatedUpperMidi = activePolyMidis.maxOrNull()
@@ -644,9 +793,6 @@ class OnsetEnvelopeTracker(
                 }
             }
         }
-
-        prevRms = rms
-        recordRms(rms)
     }
 
     private fun commitPolyAttack(onsetMs: Long) {
@@ -692,86 +838,141 @@ class OnsetEnvelopeTracker(
         currentMidi = committed.lastOrNull()
         currentPitchEstimate = committed.lastOrNull()?.let { midi ->
             PitchEstimate(
-                frequencyHz = dev.lofrancolabs.pianopiano.model.MidiUtils.midiToFrequency(midi).toFloat(),
+                frequencyHz = MidiUtils.midiToFrequency(midi).toFloat(),
                 midiNote = midi,
-                confidence = 0.88f
+                confidence = 0.90f
             )
         }
         state = State.SUSTAINING
         hopsSinceOnset = 0
         quietHops = 0
-        resetRmsHistory()
+        resetSmoothRmsHistory()
 
         for (m in committed) {
             onNoteOn(m, onsetMs)
         }
     }
 
-    private fun recentMinRms(): Float {
-        if (rmsHistoryCount == 0) return prevRms
+    private fun updateAmbientNoiseFloor(smoothRms: Float, isQuietOrUnpitched: Boolean) {
+        if (!isQuietOrUnpitched || smoothRms <= 1e-6f) return
+        if (smoothRms < adaptiveNoiseFloorRms) {
+            // Fast downward relaxation toward quieter room conditions
+            adaptiveNoiseFloorRms = max(0.0008f, adaptiveNoiseFloorRms * 0.92f + smoothRms * 0.08f)
+            recomputeThresholds()
+        } else if (smoothRms < adaptiveNoiseFloorRms * 4.5f) {
+            // Very slow upward drift (~4s time constant) for steady room HVAC/fan hum
+            adaptiveNoiseFloorRms = min(0.035f, adaptiveNoiseFloorRms * 0.9988f + smoothRms * 0.0012f)
+            recomputeThresholds()
+        }
+    }
+
+    private fun recentMinHopRms(): Float {
+        if (hopRmsHistoryCount == 0) return prevHopRms
         var minVal = Float.MAX_VALUE
-        for (i in 0 until rmsHistoryCount) {
-            if (rmsHistory[i] < minVal) {
-                minVal = rmsHistory[i]
+        for (i in 0 until hopRmsHistoryCount) {
+            if (hopRmsHistory[i] < minVal) {
+                minVal = hopRmsHistory[i]
             }
         }
         return minVal
     }
 
-    private fun recordRms(rms: Float) {
-        rmsHistory[rmsHistoryIndex] = rms
-        rmsHistoryIndex = (rmsHistoryIndex + 1) % REATTACK_HISTORY_HOPS
-        if (rmsHistoryCount < REATTACK_HISTORY_HOPS) {
-            rmsHistoryCount++
+    private fun recordHopRms(rms: Float) {
+        hopRmsHistory[hopRmsHistoryIndex] = rms
+        hopRmsHistoryIndex = (hopRmsHistoryIndex + 1) % HOP_RMS_HISTORY_HOPS
+        if (hopRmsHistoryCount < HOP_RMS_HISTORY_HOPS) {
+            hopRmsHistoryCount++
         }
     }
 
-    private fun resetRmsHistory() {
-        rmsHistory.fill(0f)
-        rmsHistoryIndex = 0
-        rmsHistoryCount = 0
+    private fun recentMinSmoothRms(): Float {
+        if (smoothRmsHistoryCount == 0) return prevSmoothRms
+        var minVal = Float.MAX_VALUE
+        for (i in 0 until smoothRmsHistoryCount) {
+            if (smoothRmsHistory[i] < minVal) {
+                minVal = smoothRmsHistory[i]
+            }
+        }
+        return minVal
     }
 
-    private fun isMultiHopReattack(rms: Float, minRecentRms: Float): Boolean {
-        return rms >= currentOnsetThreshold &&
-            rms > prevRms &&
-            (minRecentRms <= 1e-6f || rms >= minRecentRms * MULTI_HOP_REATTACK_RATIO)
+    private fun recordSmoothRms(rms: Float) {
+        smoothRmsHistory[smoothRmsHistoryIndex] = rms
+        smoothRmsHistoryIndex = (smoothRmsHistoryIndex + 1) % REATTACK_HISTORY_HOPS
+        if (smoothRmsHistoryCount < REATTACK_HISTORY_HOPS) {
+            smoothRmsHistoryCount++
+        }
+    }
+
+    private fun resetSmoothRmsHistory() {
+        hopRmsHistory.fill(0f)
+        hopRmsHistoryIndex = 0
+        hopRmsHistoryCount = 0
+        smoothRmsHistory.fill(0f)
+        smoothRmsHistoryIndex = 0
+        smoothRmsHistoryCount = 0
+        smoothRiseStreak = 0
+    }
+
+    private fun isReattack(
+        hopRms: Float,
+        smoothRms: Float,
+        minRecentHopRms: Float,
+        minRecentSmoothRms: Float,
+        fluxOnsetThisHop: Boolean
+    ): Boolean {
+        val activeEnergy = max(hopRms, smoothRms)
+        if (activeEnergy < currentOnsetThreshold) return false
+        if (fluxOnsetThisHop &&
+            (minRecentHopRms <= 1e-6f || max(hopRms, prevHopRms) >= minRecentHopRms * 1.15f) &&
+            (minRecentSmoothRms <= 1e-6f || smoothRms >= minRecentSmoothRms * 1.07f) &&
+            smoothRms >= prevSmoothRms * 0.98f
+        ) {
+            return true
+        }
+        return smoothRms >= currentOnsetThreshold &&
+            smoothRiseStreak >= 2 &&
+            (minRecentSmoothRms <= 1e-6f || smoothRms >= minRecentSmoothRms * SMOOTH_RMS_REATTACK_RATIO)
     }
 
     private fun recomputeThresholds() {
-        currentOnsetThreshold = max(noiseFloorRms * 3.0f, 0.006f) * sensitivityMultiplier
-        currentOffsetThreshold = max(noiseFloorRms * 1.5f, 0.003f) * sensitivityMultiplier
+        currentOnsetThreshold = max(adaptiveNoiseFloorRms * 3.0f, 0.006f) * sensitivityMultiplier
+        currentOffsetThreshold = max(adaptiveNoiseFloorRms * 1.5f, 0.003f) * sensitivityMultiplier
     }
 
     companion object {
-        private const val SETTLE_SKIP_HOPS = 6          // ~32 ms transient skip before sampling attack
-        private const val ATTACK_SAMPLE_HOP_INTERVAL = 2 // ~10.7 ms per attack vote
+        private const val SMOOTH_RMS_WINDOW_SAMPLES = 1024 // 21.3 ms (~2.8 cycles at C3, immune to beating)
+        private const val HOP_RMS_HISTORY_HOPS = 6
+        private const val FLUX_HOP_INTERVAL = 2            // 10.7 ms SuperFlux frame step
+        private const val SETTLE_SKIP_HOPS = 6             // ~32 ms transient skip before attack votes
+        private const val ATTACK_SAMPLE_HOP_INTERVAL = 2   // ~10.7 ms per attack vote
         private const val ATTACK_VOTE_WINDOW_SIZE = 7
         private const val ATTACK_CONFIRM_VOTES = 3
         private const val ATTACK_CONFIRM_SHARE = 0.55f
         private const val ATTACK_FALLBACK_SHARE = 0.60f
-        private const val MAX_SETTLE_HOPS = 18           // ~96 ms max wait for attack consensus
-        private const val QUIET_HOPS_TO_RELEASE = 6      // ~32 ms below sustain floor
-        private const val LIVE_PITCH_HOP_INTERVAL = 4    // ~21.3 ms per live vote sample
-        private const val LIVE_VOTE_WINDOW_SIZE = 7      // ~150 ms rolling consensus window
+        private const val MAX_SETTLE_HOPS = 18             // ~96 ms max wait for attack consensus
+        private const val QUIET_HOPS_TO_RELEASE = 6        // ~32 ms below sustain floor
+        private const val LIVE_PITCH_HOP_INTERVAL = 2      // ~10.7 ms live consensus cadence (2x faster!)
+        private const val LIVE_VOTE_WINDOW_SIZE = 7        // ~75 ms rolling consensus window
         private const val LIVE_CONSENSUS_MIN_VOTES = 3
         private const val LIVE_CONSENSUS_MIN_SHARE = 0.55f
         private const val LIVE_LOCK_CONFIDENCE = 0.72f
         private const val RECOVERY_MIN_VOTES = 4
         private const val RECOVERY_MIN_SHARE = 0.65f
-        private const val MIN_NOTE_LENGTH_HOPS = 20      // ~107 ms refractory period
-        private const val MIN_LEGATO_HOPS = 20           // ~107 ms before legato pitch change
-        private const val LEGATO_CONFIRM_VOTES = 5
-        private const val LEGATO_CONFIRM_SHARE = 0.70f
-        private const val LEGATO_MIN_CONFIDENCE = 0.78f
-        private const val OCTAVE_DECAY_RMS_RATIO = 0.45f
-        private const val REATTACK_HISTORY_HOPS = 8
-        private const val MULTI_HOP_REATTACK_RATIO = 1.65f
+        private const val MIN_NOTE_LENGTH_HOPS = 18        // ~96 ms refractory period
+        private const val MIN_LEGATO_HOPS = 12             // ~64 ms before smooth legato pitch transition
+        private const val LEGATO_CONFIRM_VOTES = 4
+        private const val LEGATO_CONFIRM_SHARE = 0.68f
+        private const val LEGATO_MIN_CONFIDENCE = 0.76f
+        private const val OCTAVE_DECAY_RMS_RATIO = 0.50f
+        private const val REATTACK_HISTORY_HOPS = 10
+        private const val SMOOTH_RMS_REATTACK_RATIO = 1.75f
 
-        private const val POLY_MIN_MIDI = 48
-        private const val POLY_MAX_MIDI = 72
-        private const val POLY_SETTLE_SKIP_HOPS = 10
+        private const val POLY_MIN_MIDI = 36 // C2
+        private const val POLY_MAX_MIDI = 84 // C6
+        private const val POLY_SETTLE_SKIP_HOPS = 8        // ~42.7 ms post-onset clean slice
         private const val POLY_STAGGER_WAIT_HOPS = 4
+        private const val POLY_SUSTAIN_HOP_INTERVAL = 3    // ~16 ms poly sustain check
         private const val POLY_SUSTAIN_CONFIRM_COUNT = 3
         private const val POLY_SUSTAIN_ABSENT_COUNT = 4
         private const val POLY_REATTACK_SCAN_HOPS = 6

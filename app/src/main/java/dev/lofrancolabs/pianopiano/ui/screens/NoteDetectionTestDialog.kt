@@ -56,11 +56,27 @@ fun NoteDetectionTestDialog(
     modifier: Modifier = Modifier
 ) {
     val monitor = uiState.audioMonitor
-    val liveNoteText = monitor.liveMidi?.let { midi ->
-        MidiUtils.midiToName(midi, uiState.noteNaming, includeOctave = true)
-    } ?: "--"
-    val frequencyText = monitor.liveFrequencyHz?.let { "${it.roundToInt()} Hz" }
-        ?: if (uiState.hasMicPermission) "Listening..." else "Mic permission needed"
+    val liveNoteText = when {
+        monitor.liveMidis.size > 1 -> monitor.liveMidis.sorted().joinToString(" + ") { midi ->
+            MidiUtils.midiToName(midi, uiState.noteNaming, includeOctave = true)
+        }
+        monitor.liveMidi != null -> MidiUtils.midiToName(
+            midi = monitor.liveMidi,
+            naming = uiState.noteNaming,
+            includeOctave = true
+        )
+        else -> "--"
+    }
+    val frequencyText = monitor.liveFrequencyHz?.let { hz ->
+        val formattedHz = "%.1f Hz".format(java.util.Locale.US, hz)
+        val cents = monitor.liveCentsOffset
+        if (cents != null) {
+            val sign = if (cents >= 0) "+" else ""
+            "$formattedHz ($sign${cents}¢)"
+        } else {
+            formattedHz
+        }
+    } ?: if (uiState.hasMicPermission) "Listening..." else "Mic permission needed"
     val confidenceText = monitor.liveConfidence?.let { "${(it * 100f).roundToInt()}% match" }
         ?: monitor.activeAudioSourceLabel
     val isCalibrating = uiState.phase == SessionPhase.CALIBRATING
