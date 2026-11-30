@@ -2,25 +2,32 @@
 
 ## Short description
 
-Learn beginner piano step by step with live mic pitch and rhythm feedback.
+Acoustic piano practice with live mic pitch, rhythm & two-hand feedback.
 
 ## Full description
 
 Practice piano slowly, step by step — just like the name says.
 
-Piano Piano listens to your acoustic piano or keyboard through your device microphone and tells you immediately whether you hit the right key, struck right on the beat, and held each note for its full duration.
+Piano Piano listens to your acoustic piano or keyboard through your device microphone and gives you immediate feedback on whether you played the right notes, struck on the beat, and held each note for its full duration.
 
-LIVE FEEDBACK ON EVERY NOTE
-Watch upcoming notes scroll along a clear treble staff with proportional duration bars. As you play, Piano Piano evaluates three things in real time:
-• Key accuracy ("Wrong: F4" vs. green match)
+LIVE ACOUSTIC MIC FEEDBACK
+Watch upcoming notes scroll across the staff with proportional duration bars. As you play, Piano Piano evaluates your performance in real time:
+• Pitch accuracy for single notes and simultaneous chords ("Wrong: F4" vs. green match)
 • Onset timing ("Perfect!", "Too soon!", "Too late!")
 • Hold duration ("Too short!", "Too long!", or full green hold)
+• Post-run accuracy scorecard and XP levelling to track your progress
 
-STEP-BY-STEP BEGINNER EXERCISES
-Start with five focused starter drills covering rhythm pulses, quarter/half/whole note holds, five-finger C position, broken C major triads, and Ode to Joy. Adjust the tempo (50–120 BPM) and listen to any exercise first with the built-in piano preview.
+ONE & TWO-HAND GENERATED DRILLS
+Practise dynamically generated 4/4 drills tailored to your level:
+• Beginner, Intermediate, and Advanced difficulty levels
+• Right Hand, Left Hand, Two Hands (alternating bars), and Together (simultaneous) modes
+• Adjustable tempo (BPM) and one-tap Next continuous practice
 
-NO PIANO NEARBY? USE TOUCH MODE
-Switch to Touch mode at any time to play and test exercises directly on the responsive 2-octave on-screen piano with built-in low-latency sound.
+GRAND STAFF, KEYBOARD GUIDE & SOLFEGE
+Follow clear Treble, Bass, or linked Grand Staff notation with R and L hand markers alongside a colour-coded 2-octave (C3–C5) keyboard guide. Switch anytime between English (C, D, E) and Solfege (Do, Re, Mi) note names, or tap Listen to hear the built-in piano preview before you play.
 
-PRIVATE & OFFLINE
-All microphone audio is analysed locally on your device in real time and never recorded, saved, or uploaded. No account, no ads, and no internet connection required.
+TUNER-GRADE NOTE DETECTION TEST
+Verify your piano and room acoustics in seconds with the live Note Detection Test — featuring an RMS trigger meter, recent strike readout, Sensitivity controls, Microphone Input modes, and one-tap noise-floor calibration.
+
+OFFLINE & PRIVATE
+Zero accounts, zero ads, and zero network calls. All microphone audio is analysed strictly on-device in memory and never recorded, saved, or uploaded.

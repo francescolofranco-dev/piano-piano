@@ -29,8 +29,9 @@ All 9 **App content** items are completed (0 needing attention):
 ## Store Listing Copy & Artwork
 
 - Store listing copy is maintained in [listing-en-GB.md](play-store/listing-en-GB.md).
-- Vector icon and feature graphic sources are in `docs/play-store/` (`app-icon.svg`, `feature-graphic.svg`); rendered PNG uploads (`icon-512.png`, `feature-graphic-1024x500.png`, `screenshot-1-stage.png`, `screenshot-2-playing.png`) are kept locally in ignored `artifacts/play-store/`.
-- Main Store Listing descriptions and the 4 PNG assets can be uploaded directly in Play Console under **Grow users → Store presence → Main store listing** when preparing for Closed/Production release (select *"Don't label assets"* per owner preference; Internal Testing is already live without them).
+- Vector icon and feature graphic sources are in `docs/play-store/` (`app-icon.svg`, `feature-graphic.svg`).
+- Rendered Play Store upload assets (`icon-512.png`, `feature-graphic-1024x500.png`, `listing-en-GB.md`, `phone-screenshots/` [5 PNGs, `1080×1920`], `7-inch-tablet-screenshots/` [4 PNGs, `1080×1920`], and `10-inch-tablet-screenshots/` [4 PNGs, `1440×2560`]) are saved locally in ignored `artifacts/play-store/` and mirrored to `/Users/fra/piano-piano/play-store/`.
+- Main Store Listing descriptions and graphic assets can be uploaded directly in Play Console under **Grow users → Store presence → Main store listing** when preparing for Closed/Production release (select *"Don't label assets"* per owner preference; Internal Testing is already live without them).
 
 ## Automated Releases from `main`
 
