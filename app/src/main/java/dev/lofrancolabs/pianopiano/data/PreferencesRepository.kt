@@ -82,6 +82,14 @@ class PreferencesRepository(context: Context) {
         prefs.edit { putString(KEY_MIC_SOURCE_MODE, mode.name) }
     }
 
+    fun loadBpm(defaultBpm: Int = 60): Int {
+        return prefs.getInt(KEY_BPM, defaultBpm)
+    }
+
+    fun saveBpm(bpm: Int) {
+        prefs.edit { putInt(KEY_BPM, bpm) }
+    }
+
     companion object {
         private const val PREFS_NAME = "piano_piano_prefs"
         private const val KEY_NOTE_NAMING = "note_naming"
@@ -92,5 +100,6 @@ class PreferencesRepository(context: Context) {
         private const val KEY_RANDOM_SEQ = "random_seq"
         private const val KEY_MIC_SENSITIVITY = "mic_sensitivity"
         private const val KEY_MIC_SOURCE_MODE = "mic_source_mode"
+        private const val KEY_BPM = "bpm"
     }
 }

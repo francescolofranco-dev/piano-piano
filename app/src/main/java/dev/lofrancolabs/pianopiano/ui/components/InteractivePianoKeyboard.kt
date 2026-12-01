@@ -89,6 +89,14 @@ fun InteractivePianoKeyboard(
         val keyGap = 1.5.dp.toPx()
         val blackWidth = whiteWidth * 0.62f
         val blackHeight = size.height * 0.58f
+        val labelBottomPad = (size.height * 0.06f).coerceIn(2.dp.toPx(), 6.dp.toPx())
+        val dotRadius = (size.height * 0.045f).coerceIn(2.5.dp.toPx(), 4.dp.toPx())
+        val labelReserve = labelBottomPad + 14.dp.toPx()
+        val rawDotY = (blackHeight + (size.height - labelReserve)) / 2f
+        val dotY = rawDotY.coerceIn(
+            minimumValue = blackHeight + dotRadius + 1.dp.toPx(),
+            maximumValue = (size.height - labelReserve - dotRadius).coerceAtLeast(blackHeight + dotRadius + 1.dp.toPx())
+        )
 
         fun activeKeyColor(midi: Int): Color? {
             if (midi in previewActiveMidis) {
@@ -137,8 +145,8 @@ fun InteractivePianoKeyboard(
                 val dotColor = if (isExpectedRight) PianoColors.TargetBlue else PianoColors.LeftHandPurple
                 drawCircle(
                     color = dotColor,
-                    radius = 4.dp.toPx(),
-                    center = Offset(left + keyW / 2f, size.height - 32.dp.toPx())
+                    radius = dotRadius,
+                    center = Offset(left + keyW / 2f, dotY)
                 )
             }
 
@@ -173,7 +181,7 @@ fun InteractivePianoKeyboard(
                         textLayoutResult = measured,
                         topLeft = Offset(
                             left + (keyW - measured.size.width) / 2f,
-                            size.height - measured.size.height - 6.dp.toPx()
+                            size.height - measured.size.height - labelBottomPad
                         )
                     )
                 }

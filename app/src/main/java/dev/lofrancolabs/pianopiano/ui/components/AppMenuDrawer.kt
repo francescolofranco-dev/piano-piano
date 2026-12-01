@@ -7,23 +7,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -40,6 +42,7 @@ import dev.lofrancolabs.pianopiano.model.BeginnerDifficulty
 import dev.lofrancolabs.pianopiano.model.HandMode
 import dev.lofrancolabs.pianopiano.model.NoteNamingSystem
 import dev.lofrancolabs.pianopiano.ui.PianoPianoUiState
+import dev.lofrancolabs.pianopiano.ui.PianoPianoViewModel
 import dev.lofrancolabs.pianopiano.ui.theme.PianoColors
 
 @Composable
@@ -61,9 +64,10 @@ fun AppMenuDrawer(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // 1. Progress Header
             Column(
@@ -226,41 +230,64 @@ fun AppMenuDrawer(
             }
 
             // Tempo
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(PianoColors.SurfaceElevated)
                     .border(1.dp, PianoColors.Border, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "Tempo",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = PianoColors.TextPrimary
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { onAdjustBpm(-4) },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Slower", tint = PianoColors.TextPrimary)
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Tempo",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PianoColors.TextPrimary
+                    )
                     Text(
                         text = "${uiState.bpm} BPM",
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = PianoColors.WarmGold,
-                        modifier = Modifier.padding(horizontal = 4.dp)
+                        fontWeight = FontWeight.ExtraBold,
+                        color = PianoColors.WarmGold
                     )
-                    IconButton(
-                        onClick = { onAdjustBpm(4) },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Faster", tint = PianoColors.TextPrimary)
-                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TempoStepButton(
+                        label = "-10",
+                        enabled = uiState.bpm > PianoPianoViewModel.MIN_BPM,
+                        accent = false,
+                        onClick = { onAdjustBpm(-10) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TempoStepButton(
+                        label = "-1",
+                        enabled = uiState.bpm > PianoPianoViewModel.MIN_BPM,
+                        accent = false,
+                        onClick = { onAdjustBpm(-1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TempoStepButton(
+                        label = "+1",
+                        enabled = uiState.bpm < PianoPianoViewModel.MAX_BPM,
+                        accent = true,
+                        onClick = { onAdjustBpm(1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TempoStepButton(
+                        label = "+10",
+                        enabled = uiState.bpm < PianoPianoViewModel.MAX_BPM,
+                        accent = true,
+                        onClick = { onAdjustBpm(10) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
@@ -286,6 +313,48 @@ fun AppMenuDrawer(
                 Text("About & Privacy", color = PianoColors.TextMuted)
             }
         }
+    }
+}
+
+@Composable
+private fun TempoStepButton(
+    label: String,
+    enabled: Boolean,
+    accent: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg = when {
+        !enabled -> PianoColors.Background.copy(alpha = 0.5f)
+        accent -> PianoColors.WarmGold.copy(alpha = 0.16f)
+        else -> PianoColors.Background
+    }
+    val borderColor = when {
+        !enabled -> PianoColors.Border.copy(alpha = 0.45f)
+        accent -> PianoColors.WarmGold.copy(alpha = 0.55f)
+        else -> PianoColors.Border
+    }
+    val textColor = when {
+        !enabled -> PianoColors.TextMuted.copy(alpha = 0.45f)
+        accent -> PianoColors.WarmGold
+        else -> PianoColors.TextPrimary
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 7.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = textColor
+        )
     }
 }
 

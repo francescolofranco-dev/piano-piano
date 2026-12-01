@@ -22,9 +22,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
@@ -41,7 +44,6 @@ import dev.lofrancolabs.pianopiano.model.TimingVerdict
 import dev.lofrancolabs.pianopiano.ui.theme.PianoColors
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -96,58 +98,35 @@ fun StaffTimelineCanvas(
         TextStyle(color = PianoColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
     }
     val badgeStyle = remember {
-        TextStyle(color = PianoColors.Background, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+        TextStyle(color = PianoColors.Background, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
-    val clefStyle = remember {
-        TextStyle(color = PianoColors.TextMuted.copy(alpha = 0.7f), fontSize = 32.sp)
+    val accidentalStyle = remember {
+        TextStyle(color = PianoColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
-    val grandClefStyle = remember {
-        TextStyle(color = PianoColors.TextMuted.copy(alpha = 0.7f), fontSize = 26.sp)
+    val timeSigStyle = remember {
+        TextStyle(
+            color = PianoColors.TextMuted.copy(alpha = 0.78f),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.ExtraBold,
+            fontFamily = FontFamily.Serif
+        )
     }
-    val countInStyle = remember {
-        TextStyle(color = PianoColors.WarmGold, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-    }
-    val restLabelStyle = remember {
-        TextStyle(color = PianoColors.TextMuted.copy(alpha = 0.7f), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
-    }
-    val beatNumberActiveStyle = remember {
-        TextStyle(color = PianoColors.Background, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-    }
-    val beatNumberInactiveStyle = remember {
-        TextStyle(color = PianoColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-    }
-    val gutterBadgeTextStyle = remember {
-        TextStyle(color = PianoColors.Background, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold)
-    }
-    val handInSolidStyle = remember {
-        TextStyle(color = PianoColors.Background, fontSize = 8.5.sp, fontWeight = FontWeight.ExtraBold)
-    }
-    val handInHollowRightStyle = remember {
-        TextStyle(color = PianoColors.TargetBlue, fontSize = 8.5.sp, fontWeight = FontWeight.ExtraBold)
-    }
-    val handInHollowLeftStyle = remember {
-        TextStyle(color = PianoColors.LeftHandPurple, fontSize = 8.5.sp, fontWeight = FontWeight.ExtraBold)
-    }
-
-    val beatActiveLayouts = remember(beatNumberActiveStyle) {
-        (1..6).map { textMeasurer.measure(it.toString(), beatNumberActiveStyle) }
-    }
-    val beatInactiveLayouts = remember(beatNumberInactiveStyle) {
-        (1..6).map { textMeasurer.measure(it.toString(), beatNumberInactiveStyle) }
-    }
-    val trebleClefRegular = remember(clefStyle) { textMeasurer.measure("\uD834\uDD1E", clefStyle) }
-    val trebleClefGrand = remember(grandClefStyle) { textMeasurer.measure("\uD834\uDD1E", grandClefStyle) }
-    val gutterRightLayout = remember(gutterBadgeTextStyle) { textMeasurer.measure("R", gutterBadgeTextStyle) }
-    val gutterLeftLayout = remember(gutterBadgeTextStyle) { textMeasurer.measure("L", gutterBadgeTextStyle) }
-    val handSolidRight = remember(handInSolidStyle) { textMeasurer.measure("R", handInSolidStyle) }
-    val handSolidLeft = remember(handInSolidStyle) { textMeasurer.measure("L", handInSolidStyle) }
-    val handHollowRight = remember(handInHollowRightStyle) { textMeasurer.measure("R", handInHollowRightStyle) }
-    val handHollowLeft = remember(handInHollowLeftStyle) { textMeasurer.measure("L", handInHollowLeftStyle) }
 
     val evalByEventIndex = remember(evaluations) {
         evaluations.associateBy { it.noteEventIndex }
     }
     val bassClefPath = remember { Path() }
+    val trebleClefPath = remember { Path() }
+    val bracePath = remember { Path() }
+    val flagPath = remember { Path() }
+    val restPath = remember { Path() }
+
+    val timeSigTopLayout = remember(exercise.beatsPerBar, timeSigStyle) {
+        textMeasurer.measure(exercise.beatsPerBar.toString(), timeSigStyle)
+    }
+    val timeSigBottomLayout = remember(timeSigStyle) {
+        textMeasurer.measure("4", timeSigStyle)
+    }
 
     Canvas(
         modifier = modifier
@@ -158,22 +137,25 @@ fun StaffTimelineCanvas(
     ) {
         val width = size.width
         val height = size.height
-        val playheadX = width * 0.22f
-        val pxPerBeat = max(58.dp.toPx(), width / 7.8f)
+        val playheadX = (width * 0.16f).coerceIn(88.dp.toPx(), 145.dp.toPx())
+        val pxPerBeat = max(64.dp.toPx(), width / 8.5f)
 
         val usesGrand = exercise.usesGrandStaff
         val showRightStaff = exercise.usesRightHand
         val showLeftStaff = exercise.usesLeftHand
 
-        val trebleTopY = if (usesGrand) height * 0.21f else height * 0.34f
-        val trebleSpan = if (usesGrand) height * 0.23f else height * 0.36f
-        val bassTopY = if (usesGrand) height * 0.56f else height * 0.34f
-        val bassSpan = if (usesGrand) height * 0.23f else height * 0.36f
+        val trebleTopY = if (usesGrand) height * 0.14f else height * 0.25f
+        val trebleSpan = if (usesGrand) height * 0.29f else height * 0.48f
+        val bassTopY = if (usesGrand) height * 0.55f else height * 0.25f
+        val bassSpan = if (usesGrand) height * 0.29f else height * 0.48f
 
         val stepSpacing = (if (showRightStaff) trebleSpan else bassSpan) / 8f
 
         fun trebleStepToY(stepFromE4: Int): Float = trebleTopY + (8 - stepFromE4) * (trebleSpan / 8f)
+        fun trebleStepFloatToY(stepFromE4: Float): Float = trebleTopY + (8f - stepFromE4) * (trebleSpan / 8f)
         fun bassStepToY(stepFromG2: Int): Float = bassTopY + (8 - stepFromG2) * (bassSpan / 8f)
+        fun bassStepFloatToY(stepFromG2: Float): Float = bassTopY + (8f - stepFromG2) * (bassSpan / 8f)
+
         fun handMidiToY(hand: PianoHand, midi: Int): Float {
             return if (hand == PianoHand.LEFT && showLeftStaff) {
                 bassStepToY(MidiUtils.bassStaffStepFromG2(midi))
@@ -181,6 +163,7 @@ fun StaffTimelineCanvas(
                 trebleStepToY(MidiUtils.trebleStaffStepFromE4(midi))
             }
         }
+
         fun handStep(hand: PianoHand, midi: Int): Int {
             return if (hand == PianoHand.LEFT && showLeftStaff) {
                 MidiUtils.bassStaffStepFromG2(midi)
@@ -189,11 +172,20 @@ fun StaffTimelineCanvas(
             }
         }
 
+        fun handStepFloatToY(hand: PianoHand, step: Float): Float {
+            return if (hand == PianoHand.LEFT && showLeftStaff) {
+                bassStepFloatToY(step)
+            } else {
+                trebleStepFloatToY(step)
+            }
+        }
+
         fun beatToX(beat: Float): Float = playheadX + (beat - smoothBeat) * pxPerBeat
 
         val msPerBeat = 60_000.0 / bpm
         val overallStaffTop = if (showRightStaff) trebleTopY else bassTopY
         val overallStaffBottom = if (showLeftStaff) bassTopY + bassSpan else trebleTopY + trebleSpan
+        val staffLineColor = Color(0xFF475269)
 
         // Beat flash subtle glow along playhead strip
         if (beatFlashAlpha > 0.01f) {
@@ -203,7 +195,7 @@ fun StaffTimelineCanvas(
                 PianoColors.WarmGold
             }
             drawRect(
-                color = flashColor.copy(alpha = 0.15f * beatFlashAlpha),
+                color = flashColor.copy(alpha = 0.14f * beatFlashAlpha),
                 topLeft = Offset(playheadX - 18.dp.toPx(), 0f),
                 size = Size(36.dp.toPx(), height)
             )
@@ -221,12 +213,12 @@ fun StaffTimelineCanvas(
                     color = PianoColors.Border.copy(alpha = 0.9f),
                     start = Offset(x, overallStaffTop - stepSpacing * 0.4f),
                     end = Offset(x, overallStaffBottom + stepSpacing * 0.4f),
-                    strokeWidth = 1.6.dp.toPx()
+                    strokeWidth = 1.5.dp.toPx()
                 )
             } else {
                 if (showRightStaff) {
                     drawLine(
-                        color = PianoColors.Border.copy(alpha = 0.38f),
+                        color = PianoColors.Border.copy(alpha = 0.35f),
                         start = Offset(x, trebleTopY),
                         end = Offset(x, trebleTopY + trebleSpan),
                         strokeWidth = 1.dp.toPx(),
@@ -235,7 +227,7 @@ fun StaffTimelineCanvas(
                 }
                 if (showLeftStaff) {
                     drawLine(
-                        color = PianoColors.Border.copy(alpha = 0.38f),
+                        color = PianoColors.Border.copy(alpha = 0.35f),
                         start = Offset(x, bassTopY),
                         end = Offset(x, bassTopY + bassSpan),
                         strokeWidth = 1.dp.toPx(),
@@ -245,69 +237,133 @@ fun StaffTimelineCanvas(
             }
         }
 
-        // Grand Staff vertical connector bar on far left
+        val clefColor = PianoColors.TextMuted.copy(alpha = 0.80f)
+
+        // Grand Staff vertical connector bar & classical curly brace on far left
         if (usesGrand) {
-            val braceX = 6.dp.toPx()
+            val barX = 16.dp.toPx()
+            val topY = trebleTopY
+            val botY = bassTopY + bassSpan
+            val midY = (topY + botY) / 2f
+            val braceRightX = 14.dp.toPx()
+            val braceLeftX = 5.dp.toPx()
+            val braceBodyX = 10.5.dp.toPx()
+
             drawLine(
-                color = PianoColors.TextMuted.copy(alpha = 0.65f),
-                start = Offset(braceX, trebleTopY),
-                end = Offset(braceX, bassTopY + bassSpan),
-                strokeWidth = 2.4.dp.toPx()
+                color = PianoColors.TextMuted.copy(alpha = 0.72f),
+                start = Offset(barX, topY),
+                end = Offset(barX, botY),
+                strokeWidth = 1.8.dp.toPx()
+            )
+
+            bracePath.reset()
+            bracePath.moveTo(braceRightX, topY)
+            bracePath.cubicTo(
+                braceBodyX - 2.dp.toPx(), topY + (midY - topY) * 0.14f,
+                braceRightX + 1.dp.toPx(), midY - (midY - topY) * 0.22f,
+                braceLeftX, midY
+            )
+            bracePath.cubicTo(
+                braceRightX + 1.dp.toPx(), midY + (botY - midY) * 0.22f,
+                braceBodyX - 2.dp.toPx(), botY - (botY - midY) * 0.14f,
+                braceRightX, botY
+            )
+            drawPath(
+                path = bracePath,
+                color = clefColor,
+                style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         }
 
-        // 5 Treble Clef Staff Lines (when RH is active)
+        val clefLeft = if (usesGrand) 21.dp.toPx() else 14.dp.toPx()
+        var clefRightEdge = clefLeft + 26.dp.toPx()
+
+        // 5 Treble Clef Staff Lines & scalable vector G-clef
         if (showRightStaff) {
             for (lineStep in 0..8 step 2) {
                 val lineY = trebleStepToY(lineStep)
                 drawLine(
-                    color = Color(0xFF394256),
+                    color = staffLineColor,
                     start = Offset(0f, lineY),
                     end = Offset(width, lineY),
-                    strokeWidth = 1.3.dp.toPx()
+                    strokeWidth = 1.25.dp.toPx()
                 )
             }
-            val clefLayout = if (usesGrand) trebleClefGrand else trebleClefRegular
-            val clefX = 11.dp.toPx()
-            drawText(
-                textLayoutResult = clefLayout,
-                topLeft = Offset(clefX, trebleTopY - stepSpacing * 1.15f)
+
+            val trebleStep = trebleSpan / 8f
+            val clefW = minOf(trebleStep * 3.1f, 30.dp.toPx())
+            val centerX = clefLeft + clefW * 0.48f
+            val g4Y = trebleStepFloatToY(2f)
+            val topTipY = trebleStepFloatToY(10.8f)
+            val botTipY = trebleStepFloatToY(-2.8f)
+            val f5Y = trebleStepFloatToY(8f)
+            val e4Y = trebleStepFloatToY(0f)
+            val b4Y = trebleStepFloatToY(4f)
+            val d4Y = trebleStepFloatToY(-1f)
+
+            trebleClefPath.reset()
+            // Bottom curl rising up through the stem above F5, looping right, then sweeping down around G4
+            trebleClefPath.moveTo(centerX - clefW * 0.28f, botTipY - trebleStep * 0.5f)
+            trebleClefPath.cubicTo(
+                centerX - clefW * 0.35f, botTipY + trebleStep * 0.4f,
+                centerX + clefW * 0.10f, botTipY + trebleStep * 0.3f,
+                centerX + clefW * 0.06f, e4Y
             )
-            // Explicit 'R' pill badge on treble clef gutter
-            val pillSize = 15.dp.toPx()
-            val badgeX = (clefX + clefLayout.size.width + 3.dp.toPx()).coerceAtMost(playheadX - pillSize - 4.dp.toPx())
-            val badgeY = trebleTopY + trebleSpan / 2f - pillSize / 2f
-            drawRoundRect(
-                color = PianoColors.TargetBlue,
-                topLeft = Offset(badgeX, badgeY),
-                size = Size(pillSize, pillSize),
-                cornerRadius = CornerRadius(4.dp.toPx())
+            trebleClefPath.lineTo(centerX - clefW * 0.04f, topTipY + trebleStep * 0.4f)
+            trebleClefPath.cubicTo(
+                centerX - clefW * 0.06f, topTipY - trebleStep * 0.6f,
+                centerX + clefW * 0.34f, topTipY - trebleStep * 0.2f,
+                centerX + clefW * 0.28f, f5Y + trebleStep * 0.5f
             )
-            drawText(
-                textLayoutResult = gutterRightLayout,
-                topLeft = Offset(
-                    badgeX + (pillSize - gutterRightLayout.size.width) / 2f,
-                    badgeY + (pillSize - gutterRightLayout.size.height) / 2f
-                )
+            trebleClefPath.cubicTo(
+                centerX + clefW * 0.22f, trebleStepFloatToY(5.6f),
+                centerX - clefW * 0.46f, trebleStepFloatToY(5.0f),
+                centerX - clefW * 0.46f, g4Y
             )
+            trebleClefPath.cubicTo(
+                centerX - clefW * 0.46f, d4Y,
+                centerX + clefW * 0.46f, d4Y,
+                centerX + clefW * 0.44f, g4Y
+            )
+            trebleClefPath.cubicTo(
+                centerX + clefW * 0.42f, b4Y,
+                centerX - clefW * 0.14f, b4Y,
+                centerX - clefW * 0.14f, g4Y
+            )
+            trebleClefPath.cubicTo(
+                centerX - clefW * 0.14f, trebleStepFloatToY(0.8f),
+                centerX + clefW * 0.16f, trebleStepFloatToY(1.0f),
+                centerX + clefW * 0.16f, g4Y + trebleStep * 0.1f
+            )
+
+            val trebleStroke = (trebleStep * 0.25f).coerceIn(1.7.dp.toPx(), 2.6.dp.toPx())
+            drawPath(
+                path = trebleClefPath,
+                color = clefColor,
+                style = Stroke(width = trebleStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawCircle(
+                color = clefColor,
+                radius = (trebleStep * 0.38f).coerceIn(2.0.dp.toPx(), 3.4.dp.toPx()),
+                center = Offset(centerX - clefW * 0.24f, botTipY - trebleStep * 0.5f)
+            )
+            clefRightEdge = max(clefRightEdge, centerX + clefW * 0.48f)
         }
 
-        // 5 Bass Clef Staff Lines (when LH is active)
+        // 5 Bass Clef Staff Lines & scalable vector F-clef
         if (showLeftStaff) {
             for (lineStep in 0..8 step 2) {
                 val lineY = bassStepToY(lineStep)
                 drawLine(
-                    color = Color(0xFF394256),
+                    color = staffLineColor,
                     start = Offset(0f, lineY),
                     end = Offset(width, lineY),
-                    strokeWidth = 1.3.dp.toPx()
+                    strokeWidth = 1.25.dp.toPx()
                 )
             }
-            // Crisp vector F-clef anchored around F3 (step 6)
             val bassStep = bassSpan / 8f
             val f3Y = bassStepToY(6)
-            val clefLeft = 12.dp.toPx()
-            val arcRight = clefLeft + minOf(bassStep * 2.2f, 20.dp.toPx())
+            val arcRight = clefLeft + minOf(bassStep * 2.3f, 22.dp.toPx())
             bassClefPath.reset()
             bassClefPath.moveTo(clefLeft + bassStep * 0.4f, f3Y)
             bassClefPath.cubicTo(
@@ -320,43 +376,69 @@ fun StaffTimelineCanvas(
                 clefLeft + bassStep * 0.6f, f3Y + bassStep * 3.4f,
                 clefLeft + bassStep * 0.1f, f3Y + bassStep * 3.8f
             )
-            val clefColor = PianoColors.TextMuted.copy(alpha = 0.78f)
+            val bassStroke = (bassStep * 0.26f).coerceIn(1.8.dp.toPx(), 2.8.dp.toPx())
             drawCircle(
                 color = clefColor,
-                radius = (bassStep * 0.55f).coerceAtLeast(2.5.dp.toPx()),
+                radius = (bassStep * 0.55f).coerceAtLeast(2.4.dp.toPx()),
                 center = Offset(clefLeft + bassStep * 0.55f, f3Y)
             )
             drawPath(
                 path = bassClefPath,
                 color = clefColor,
-                style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round)
+                style = Stroke(width = bassStroke, cap = StrokeCap.Round)
             )
-            val dotX = arcRight + 3.dp.toPx()
+            val dotX = arcRight + 3.5.dp.toPx()
             val dotRadius = (bassStep * 0.28f).coerceAtLeast(1.8.dp.toPx())
             drawCircle(color = clefColor, radius = dotRadius, center = Offset(dotX, bassStepToY(7)))
             drawCircle(color = clefColor, radius = dotRadius, center = Offset(dotX, bassStepToY(5)))
-
-            // Explicit 'L' pill badge on bass clef gutter
-            val pillSize = 15.dp.toPx()
-            val badgeX = (dotX + 3.dp.toPx()).coerceAtMost(playheadX - pillSize - stepSpacing - 4.dp.toPx())
-            val badgeY = bassTopY + bassSpan / 2f - pillSize / 2f
-            drawRoundRect(
-                color = PianoColors.LeftHandPurple,
-                topLeft = Offset(badgeX, badgeY),
-                size = Size(pillSize, pillSize),
-                cornerRadius = CornerRadius(4.dp.toPx())
-            )
-            drawText(
-                textLayoutResult = gutterLeftLayout,
-                topLeft = Offset(
-                    badgeX + (pillSize - gutterLeftLayout.size.width) / 2f,
-                    badgeY + (pillSize - gutterLeftLayout.size.height) / 2f
-                )
-            )
+            clefRightEdge = max(clefRightEdge, dotX + dotRadius)
         }
 
-        val noteRadius = (stepSpacing * 0.90f).coerceIn(6.5.dp.toPx(), 12.dp.toPx())
-        val barHeight = (stepSpacing * 1.55f).coerceIn(12.dp.toPx(), 22.dp.toPx())
+        // Subtle classical time signature to the right of the clef when space permits
+        val timeSigW = max(timeSigTopLayout.size.width, timeSigBottomLayout.size.width).toFloat()
+        val timeSigX = clefRightEdge + 6.dp.toPx()
+        if (timeSigX + timeSigW + 6.dp.toPx() < playheadX) {
+            if (showRightStaff) {
+                val topCenterY = trebleStepFloatToY(6f)
+                val botCenterY = trebleStepFloatToY(2f)
+                drawText(
+                    textLayoutResult = timeSigTopLayout,
+                    topLeft = Offset(
+                        timeSigX + (timeSigW - timeSigTopLayout.size.width) / 2f,
+                        topCenterY - timeSigTopLayout.size.height / 2f
+                    )
+                )
+                drawText(
+                    textLayoutResult = timeSigBottomLayout,
+                    topLeft = Offset(
+                        timeSigX + (timeSigW - timeSigBottomLayout.size.width) / 2f,
+                        botCenterY - timeSigBottomLayout.size.height / 2f
+                    )
+                )
+            }
+            if (showLeftStaff) {
+                val topCenterY = bassStepFloatToY(6f)
+                val botCenterY = bassStepFloatToY(2f)
+                drawText(
+                    textLayoutResult = timeSigTopLayout,
+                    topLeft = Offset(
+                        timeSigX + (timeSigW - timeSigTopLayout.size.width) / 2f,
+                        topCenterY - timeSigTopLayout.size.height / 2f
+                    )
+                )
+                drawText(
+                    textLayoutResult = timeSigBottomLayout,
+                    topLeft = Offset(
+                        timeSigX + (timeSigW - timeSigBottomLayout.size.width) / 2f,
+                        botCenterY - timeSigBottomLayout.size.height / 2f
+                    )
+                )
+            }
+        }
+
+        val noteRy = (stepSpacing * 0.94f).coerceIn(4.8.dp.toPx(), 11.5.dp.toPx())
+        val defaultNoteRx = noteRy * 1.32f
+        val ribbonH = (stepSpacing * 0.88f).coerceIn(6.dp.toPx(), 12.dp.toPx())
 
         // Draw subtle vertical connectors between simultaneous LH & RH notes
         if (usesGrand) {
@@ -380,17 +462,17 @@ fun StaffTimelineCanvas(
                 if (rhY != null && lhY != null) {
                     val x = beatToX(slotKey / 100f)
                     drawLine(
-                        color = PianoColors.TextMuted.copy(alpha = 0.40f),
-                        start = Offset(x, minOf(rhY, lhY) + noteRadius),
-                        end = Offset(x, maxOf(rhY, lhY) - noteRadius),
-                        strokeWidth = 1.2.dp.toPx(),
+                        color = PianoColors.TextMuted.copy(alpha = 0.36f),
+                        start = Offset(x, minOf(rhY, lhY) + noteRy),
+                        end = Offset(x, maxOf(rhY, lhY) - noteRy),
+                        strokeWidth = 1.1.dp.toPx(),
                         pathEffect = dashEffect
                     )
                 }
             }
         }
 
-        // Render Notes & Rests
+        // Render Notes & Classical Rests
         exercise.notes.forEachIndexed { eventIdx, note ->
             val xStart = beatToX(note.startBeat)
             val rawWidth = note.durationBeats * pxPerBeat
@@ -400,32 +482,89 @@ fun StaffTimelineCanvas(
             val barWidth = (rawWidth - 6.dp.toPx()).coerceAtLeast(18.dp.toPx())
 
             if (note.isRest) {
-                val restY = if (note.hand == PianoHand.LEFT && showLeftStaff) {
-                    bassStepToY(4) - barHeight * 0.42f
-                } else {
-                    trebleStepToY(4) - barHeight * 0.42f
+                val restColor = PianoColors.TextMuted.copy(alpha = 0.85f)
+                val restHand = note.hand
+                when {
+                    note.durationBeats >= 3.75f -> {
+                        // Whole rest: solid bar hanging below 4th line (step 6 down to step 5)
+                        val barW = defaultNoteRx * 1.6f
+                        val topY = handStepFloatToY(restHand, 6f)
+                        val botY = handStepFloatToY(restHand, 5f)
+                        drawRect(
+                            color = restColor,
+                            topLeft = Offset(xStart - barW / 2f, topY),
+                            size = Size(barW, (botY - topY).coerceAtLeast(3.dp.toPx()))
+                        )
+                    }
+                    note.durationBeats >= 1.75f -> {
+                        // Half rest: solid bar sitting on middle line (step 4 up to step 5)
+                        val barW = defaultNoteRx * 1.6f
+                        val topY = handStepFloatToY(restHand, 5f)
+                        val botY = handStepFloatToY(restHand, 4f)
+                        drawRect(
+                            color = restColor,
+                            topLeft = Offset(xStart - barW / 2f, topY),
+                            size = Size(barW, (botY - topY).coerceAtLeast(3.dp.toPx()))
+                        )
+                    }
+                    note.durationBeats <= 0.6f -> {
+                        // Eighth rest: dot + curved hook + diagonal stem centered on middle line (step 4)
+                        val yTop = handStepFloatToY(restHand, 5.4f)
+                        val yBot = handStepFloatToY(restHand, 1.8f)
+                        val hookX = xStart - stepSpacing * 0.7f
+                        val stemTopX = xStart + stepSpacing * 0.75f
+                        val stemBotX = xStart - stepSpacing * 0.25f
+                        drawCircle(
+                            color = restColor,
+                            radius = (stepSpacing * 0.42f).coerceIn(2.0.dp.toPx(), 3.6.dp.toPx()),
+                            center = Offset(hookX, yTop + stepSpacing * 0.35f)
+                        )
+                        restPath.reset()
+                        restPath.moveTo(hookX, yTop + stepSpacing * 0.55f)
+                        restPath.quadraticTo(
+                            xStart + stepSpacing * 0.1f, yTop + stepSpacing * 0.9f,
+                            stemTopX, yTop
+                        )
+                        restPath.lineTo(stemBotX, yBot)
+                        drawPath(
+                            path = restPath,
+                            color = restColor,
+                            style = Stroke(
+                                width = (stepSpacing * 0.24f).coerceIn(1.5.dp.toPx(), 2.4.dp.toPx()),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                    }
+                    else -> {
+                        // Quarter rest: classical zigzag glyph centered around step 4
+                        val y1 = handStepFloatToY(restHand, 6.5f)
+                        val y2 = handStepFloatToY(restHand, 5.0f)
+                        val y3 = handStepFloatToY(restHand, 3.6f)
+                        val y4 = handStepFloatToY(restHand, 2.2f)
+                        val y5 = handStepFloatToY(restHand, 1.3f)
+                        val dx = stepSpacing * 0.68f
+                        restPath.reset()
+                        restPath.moveTo(xStart - dx * 0.35f, y1)
+                        restPath.lineTo(xStart + dx * 0.65f, y2)
+                        restPath.lineTo(xStart - dx * 0.45f, y3)
+                        restPath.lineTo(xStart + dx * 0.55f, y4)
+                        restPath.cubicTo(
+                            xStart - dx * 0.4f, y4 - stepSpacing * 0.2f,
+                            xStart - dx * 0.6f, y5,
+                            xStart + dx * 0.15f, y5
+                        )
+                        drawPath(
+                            path = restPath,
+                            color = restColor,
+                            style = Stroke(
+                                width = (stepSpacing * 0.28f).coerceIn(1.7.dp.toPx(), 2.8.dp.toPx()),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                    }
                 }
-                drawRoundRect(
-                    color = PianoColors.SurfaceElevated.copy(alpha = 0.85f),
-                    topLeft = Offset(xStart, restY),
-                    size = Size(barWidth, barHeight * 0.84f),
-                    cornerRadius = CornerRadius(6.dp.toPx())
-                )
-                drawRoundRect(
-                    color = PianoColors.TextMuted.copy(alpha = 0.35f),
-                    topLeft = Offset(xStart, restY),
-                    size = Size(barWidth, barHeight * 0.84f),
-                    cornerRadius = CornerRadius(6.dp.toPx()),
-                    style = Stroke(width = 1.dp.toPx())
-                )
-                val restText = textMeasurer.measure("rest", restLabelStyle)
-                drawText(
-                    textLayoutResult = restText,
-                    topLeft = Offset(
-                        xStart + (barWidth - restText.size.width) / 2f,
-                        restY + (barHeight * 0.84f - restText.size.height) / 2f
-                    )
-                )
                 return@forEachIndexed
             }
 
@@ -435,42 +574,45 @@ fun StaffTimelineCanvas(
             val eval = evalByEventIndex[eventIdx]
             val handColor = if (note.hand == PianoHand.LEFT) PianoColors.LeftHandPurple else PianoColors.TargetBlue
 
-            // Ledger lines (Middle C on treble bottom/bass top, or extra ledger above/below)
-            if (note.hand == PianoHand.RIGHT) {
-                if (step <= -2) {
-                    val ledgerY = trebleStepToY(-2)
+            val isWhole = note.durationBeats >= 3.75f
+            val isHalf = !isWhole && note.durationBeats >= 1.75f
+            val hasFlag = note.durationBeats <= 0.6f
+            val isDotted = abs(note.durationBeats - 1.5f) < 0.05f || abs(note.durationBeats - 3.0f) < 0.05f
+            val hasStem = !isWhole
+            val noteRx = if (isWhole) noteRy * 1.48f else noteRy * 1.32f
+
+            // Multi-ledger-line support above and below the 5-line staff
+            if (step <= -2) {
+                var ledgerStep = -2
+                while (ledgerStep >= step) {
+                    val ledgerY = if (note.hand == PianoHand.LEFT && showLeftStaff) {
+                        bassStepToY(ledgerStep)
+                    } else {
+                        trebleStepToY(ledgerStep)
+                    }
                     drawLine(
-                        color = Color(0xFF56627A),
-                        start = Offset(xStart - noteRadius * 1.7f, ledgerY),
-                        end = Offset(xStart + noteRadius * 1.7f, ledgerY),
-                        strokeWidth = 1.5.dp.toPx()
+                        color = Color(0xFF5D6A84),
+                        start = Offset(xStart - noteRx * 1.45f, ledgerY),
+                        end = Offset(xStart + noteRx * 1.45f, ledgerY),
+                        strokeWidth = 1.4.dp.toPx()
                     )
-                } else if (step >= 10) {
-                    val ledgerY = trebleStepToY(10)
-                    drawLine(
-                        color = Color(0xFF56627A),
-                        start = Offset(xStart - noteRadius * 1.7f, ledgerY),
-                        end = Offset(xStart + noteRadius * 1.7f, ledgerY),
-                        strokeWidth = 1.5.dp.toPx()
-                    )
+                    ledgerStep -= 2
                 }
-            } else if (showLeftStaff) {
-                if (step >= 10) {
-                    val ledgerY = bassStepToY(10)
+            } else if (step >= 10) {
+                var ledgerStep = 10
+                while (ledgerStep <= step) {
+                    val ledgerY = if (note.hand == PianoHand.LEFT && showLeftStaff) {
+                        bassStepToY(ledgerStep)
+                    } else {
+                        trebleStepToY(ledgerStep)
+                    }
                     drawLine(
-                        color = Color(0xFF56627A),
-                        start = Offset(xStart - noteRadius * 1.7f, ledgerY),
-                        end = Offset(xStart + noteRadius * 1.7f, ledgerY),
-                        strokeWidth = 1.5.dp.toPx()
+                        color = Color(0xFF5D6A84),
+                        start = Offset(xStart - noteRx * 1.45f, ledgerY),
+                        end = Offset(xStart + noteRx * 1.45f, ledgerY),
+                        strokeWidth = 1.4.dp.toPx()
                     )
-                } else if (step <= -2) {
-                    val ledgerY = bassStepToY(-2)
-                    drawLine(
-                        color = Color(0xFF56627A),
-                        start = Offset(xStart - noteRadius * 1.7f, ledgerY),
-                        end = Offset(xStart + noteRadius * 1.7f, ledgerY),
-                        strokeWidth = 1.5.dp.toPx()
-                    )
+                    ledgerStep += 2
                 }
             }
 
@@ -479,34 +621,33 @@ fun StaffTimelineCanvas(
                     smoothBeat >= note.startBeat &&
                     smoothBeat < (note.startBeat + note.durationBeats)
 
-            val targetBarTop = noteY - barHeight / 2f
+            // Subtle Proportional Sustain Ribbon behind notehead
+            val ribbonTop = noteY - ribbonH / 2f
             val baseFill = if (isCurrentPreviewNote) {
-                handColor.copy(alpha = 0.48f)
+                handColor.copy(alpha = 0.36f)
             } else {
-                handColor.copy(alpha = 0.17f)
+                handColor.copy(alpha = 0.12f)
             }
             val baseStroke = if (isCurrentPreviewNote) {
-                handColor
+                handColor.copy(alpha = 0.75f)
             } else {
-                handColor.copy(alpha = 0.52f)
+                handColor.copy(alpha = 0.32f)
             }
-
-            // Target Proportional Duration Bar
             drawRoundRect(
                 color = baseFill,
-                topLeft = Offset(xStart, targetBarTop),
-                size = Size(barWidth, barHeight),
-                cornerRadius = CornerRadius(barHeight / 2f)
+                topLeft = Offset(xStart, ribbonTop),
+                size = Size(barWidth, ribbonH),
+                cornerRadius = CornerRadius(ribbonH / 2f)
             )
             drawRoundRect(
                 color = baseStroke,
-                topLeft = Offset(xStart, targetBarTop),
-                size = Size(barWidth, barHeight),
-                cornerRadius = CornerRadius(barHeight / 2f),
-                style = Stroke(width = 1.3.dp.toPx())
+                topLeft = Offset(xStart, ribbonTop),
+                size = Size(barWidth, ribbonH),
+                cornerRadius = CornerRadius(ribbonH / 2f),
+                style = Stroke(width = 0.8.dp.toPx())
             )
 
-            // Live Hold Fill & Overflow Indicator
+            // Live Hold Fill & Overflow Indicator inside slim ribbon
             if (eval != null && eval.activeHoldStartMs != null) {
                 val actualStartBeat =
                     note.startBeat + ((eval.activeHoldStartMs - eval.expectedStartMs) / msPerBeat).toFloat()
@@ -529,24 +670,24 @@ fun StaffTimelineCanvas(
                 val clampedWidth = (minOf(holdEndX, barRight) - holdStartX).coerceAtLeast(6.dp.toPx())
                 drawRoundRect(
                     color = fillColor.copy(alpha = 0.78f),
-                    topLeft = Offset(holdStartX, targetBarTop + 2.dp.toPx()),
-                    size = Size(clampedWidth, (barHeight - 4.dp.toPx()).coerceAtLeast(4.dp.toPx())),
-                    cornerRadius = CornerRadius(barHeight / 2f)
+                    topLeft = Offset(holdStartX, ribbonTop + 1.5.dp.toPx()),
+                    size = Size(clampedWidth, (ribbonH - 3.dp.toPx()).coerceAtLeast(3.dp.toPx())),
+                    cornerRadius = CornerRadius(ribbonH / 2f)
                 )
 
                 if (holdEndX > barRight + 2.dp.toPx()) {
                     drawRoundRect(
                         color = PianoColors.Coral.copy(alpha = 0.85f),
-                        topLeft = Offset(barRight, targetBarTop + 3.dp.toPx()),
-                        size = Size(holdEndX - barRight, (barHeight - 6.dp.toPx()).coerceAtLeast(3.dp.toPx())),
-                        cornerRadius = CornerRadius(barHeight / 2f)
+                        topLeft = Offset(barRight, ribbonTop + 2.dp.toPx()),
+                        size = Size(holdEndX - barRight, (ribbonH - 4.dp.toPx()).coerceAtLeast(2.5.dp.toPx())),
+                        cornerRadius = CornerRadius(ribbonH / 2f)
                     )
                 }
             }
 
-            // Notehead
+            // Notehead color from live evaluation or hand color during preview
             val noteheadColor = when {
-                eval?.timingVerdict == TimingVerdict.MISSED -> PianoColors.Coral.copy(alpha = 0.6f)
+                eval?.timingVerdict == TimingVerdict.MISSED -> PianoColors.Coral.copy(alpha = 0.65f)
                 eval?.pitchVerdict == PitchVerdict.WRONG_KEY -> PianoColors.Coral
                 eval?.timingVerdict == TimingVerdict.PERFECT -> PianoColors.Emerald
                 eval?.timingVerdict == TimingVerdict.TOO_SOON ||
@@ -555,53 +696,115 @@ fun StaffTimelineCanvas(
                 else -> PianoColors.TextPrimary
             }
 
-            val isHollow = note.durationBeats >= 2f
-            if (isHollow) {
-                drawCircle(
-                    color = PianoColors.Surface,
-                    radius = noteRadius,
-                    center = Offset(xStart, noteY)
-                )
-                drawCircle(
+            // Classical stem direction (below middle line -> up; on/above middle line -> down)
+            val stemUp = step < 4
+            val stemStroke = (stepSpacing * 0.22f).coerceIn(1.5.dp.toPx(), 2.3.dp.toPx())
+            val stemLength = (stepSpacing * (if (usesGrand) 5.6f else 6.6f)).coerceIn(22.dp.toPx(), 48.dp.toPx())
+            val stemX = if (stemUp) xStart + noteRx * 0.88f else xStart - noteRx * 0.88f
+            val stemStartY = if (stemUp) noteY - noteRy * 0.15f else noteY + noteRy * 0.15f
+            val stemTipY = (if (stemUp) noteY - stemLength else noteY + stemLength)
+                .coerceIn(6.dp.toPx(), height - 6.dp.toPx())
+
+            if (hasStem) {
+                drawLine(
                     color = noteheadColor,
-                    radius = noteRadius,
-                    center = Offset(xStart, noteY),
-                    style = Stroke(width = 2.4.dp.toPx())
+                    start = Offset(stemX, stemStartY),
+                    end = Offset(stemX, stemTipY),
+                    strokeWidth = stemStroke,
+                    cap = StrokeCap.Round
                 )
-            } else {
-                drawCircle(
-                    color = noteheadColor,
-                    radius = noteRadius,
-                    center = Offset(xStart, noteY)
+
+                // Classical eighth-note flag extending right from stem tip
+                if (hasFlag) {
+                    val flagW = noteRx * 1.1f
+                    val flagH = stemLength * 0.45f
+                    flagPath.reset()
+                    flagPath.moveTo(stemX, stemTipY)
+                    if (stemUp) {
+                        flagPath.cubicTo(
+                            stemX + flagW * 0.65f, stemTipY + flagH * 0.35f,
+                            stemX + flagW * 1.15f, stemTipY + flagH * 0.75f,
+                            stemX + flagW * 0.65f, stemTipY + flagH
+                        )
+                    } else {
+                        flagPath.cubicTo(
+                            stemX + flagW * 0.65f, stemTipY - flagH * 0.35f,
+                            stemX + flagW * 1.15f, stemTipY - flagH * 0.75f,
+                            stemX + flagW * 0.65f, stemTipY - flagH
+                        )
+                    }
+                    drawPath(
+                        path = flagPath,
+                        color = noteheadColor,
+                        style = Stroke(width = stemStroke * 1.15f, cap = StrokeCap.Round)
+                    )
+                }
+            }
+
+            // Sharp accidental to the left of the notehead
+            if (MidiUtils.isBlackKey(midi)) {
+                val sharpLayout = textMeasurer.measure("\u266F", accidentalStyle)
+                drawText(
+                    textLayoutResult = sharpLayout,
+                    topLeft = Offset(
+                        xStart - noteRx - sharpLayout.size.width - 3.dp.toPx(),
+                        noteY - sharpLayout.size.height / 2f
+                    )
                 )
             }
 
-            // Explicit R / L hand marker inside notehead
-            val handMarker = when {
-                isHollow && note.hand == PianoHand.RIGHT -> handHollowRight
-                isHollow && note.hand == PianoHand.LEFT -> handHollowLeft
-                note.hand == PianoHand.RIGHT -> handSolidRight
-                else -> handSolidLeft
+            // Tilted oval notehead (hollow for whole/half, solid for quarter/eighth)
+            val ovalTopLeft = Offset(xStart - noteRx, noteY - noteRy)
+            val ovalSize = Size(noteRx * 2f, noteRy * 2f)
+            val tiltDegrees = if (isWhole) 0f else -20f
+            rotate(degrees = tiltDegrees, pivot = Offset(xStart, noteY)) {
+                if (isWhole || isHalf) {
+                    drawOval(
+                        color = PianoColors.Surface,
+                        topLeft = ovalTopLeft,
+                        size = ovalSize
+                    )
+                    drawOval(
+                        color = noteheadColor,
+                        topLeft = ovalTopLeft,
+                        size = ovalSize,
+                        style = Stroke(width = (stepSpacing * 0.30f).coerceIn(1.9.dp.toPx(), 3.0.dp.toPx()))
+                    )
+                } else {
+                    drawOval(
+                        color = noteheadColor,
+                        topLeft = ovalTopLeft,
+                        size = ovalSize
+                    )
+                }
             }
-            drawText(
-                textLayoutResult = handMarker,
-                topLeft = Offset(
-                    xStart - handMarker.size.width / 2f,
-                    noteY - handMarker.size.height / 2f
-                )
-            )
 
-            // Note pitch label
+            // Augmentation dot for dotted half / dotted quarter notes
+            if (isDotted) {
+                val dotRadius = (stepSpacing * 0.32f).coerceIn(2.dp.toPx(), 3.4.dp.toPx())
+                val dotX = xStart + noteRx + dotRadius * 2.2f
+                val dotY = if (step % 2 == 0) noteY - stepSpacing * 0.55f else noteY
+                drawCircle(
+                    color = noteheadColor,
+                    radius = dotRadius,
+                    center = Offset(dotX, dotY)
+                )
+            }
+
+            // Smart pitch label placement on opposite side of the stem
             val noteNameLayout = textMeasurer.measure(
                 MidiUtils.midiToName(midi, noteNaming),
                 noteLabelStyle
             )
+            val rawLabelY = if (stemUp || isWhole) {
+                noteY + noteRy + 3.dp.toPx()
+            } else {
+                noteY - noteRy - noteNameLayout.size.height - 3.dp.toPx()
+            }
+            val labelY = rawLabelY.coerceIn(4.dp.toPx(), (height - noteNameLayout.size.height - 4.dp.toPx()).coerceAtLeast(4.dp.toPx()))
             drawText(
                 textLayoutResult = noteNameLayout,
-                topLeft = Offset(
-                    xStart - noteNameLayout.size.width / 2f,
-                    noteY + noteRadius + 2.dp.toPx()
-                )
+                topLeft = Offset(xStart - noteNameLayout.size.width / 2f, labelY)
             )
 
             // Floating Feedback Badge
@@ -617,18 +820,19 @@ fun StaffTimelineCanvas(
                     else -> PianoColors.Emerald
                 }
                 val badgeMeasured = textMeasurer.measure(badgeText, badgeStyle)
-                val padX = 8.dp.toPx()
-                val padY = 4.dp.toPx()
+                val padX = 7.dp.toPx()
+                val padY = 3.dp.toPx()
                 val pillW = badgeMeasured.size.width + padX * 2f
                 val pillH = badgeMeasured.size.height + padY * 2f
-                val rowY = when {
+                val rawRowY = when {
                     usesGrand && note.hand == PianoHand.LEFT ->
-                        if (eval.targetIndex % 2 == 0) height * 0.84f else height * 0.91f
+                        if (eval.targetIndex % 2 == 0) height * 0.87f else height * 0.92f
                     usesGrand ->
-                        if (eval.targetIndex % 2 == 0) height * 0.03f else height * 0.105f
+                        if (eval.targetIndex % 2 == 0) height * 0.02f else height * 0.08f
                     else ->
-                        if (eval.targetIndex % 2 == 0) height * 0.05f else height * 0.16f
+                        if (eval.targetIndex % 2 == 0) height * 0.03f else height * 0.11f
                 }
+                val rowY = rawRowY.coerceIn(3.dp.toPx(), (height - pillH - 3.dp.toPx()).coerceAtLeast(3.dp.toPx()))
                 val pillX = (xStart + minOf(barWidth * 0.35f, 30.dp.toPx()) - pillW / 2f)
                     .coerceAtMost((width - pillW - 6.dp.toPx()).coerceAtLeast(6.dp.toPx()))
 
@@ -664,87 +868,5 @@ fun StaffTimelineCanvas(
             radius = 5.dp.toPx(),
             center = Offset(playheadX, 10.dp.toPx())
         )
-
-        // Count-In Overlay Number
-        if (phase == SessionPhase.COUNT_IN && countInBeat in 1..4) {
-            val countText = textMeasurer.measure("Count-in: $countInBeat", countInStyle)
-            val boxPadX = 16.dp.toPx()
-            val boxPadY = 8.dp.toPx()
-            val boxW = countText.size.width + boxPadX * 2f
-            val boxH = countText.size.height + boxPadY * 2f
-            val boxX = (width - boxW) / 2f
-            val boxY = (height - boxH) / 2f
-            drawRoundRect(
-                color = PianoColors.Background.copy(alpha = 0.88f),
-                topLeft = Offset(boxX, boxY),
-                size = Size(boxW, boxH),
-                cornerRadius = CornerRadius(14.dp.toPx())
-            )
-            drawRoundRect(
-                color = PianoColors.WarmGold,
-                topLeft = Offset(boxX, boxY),
-                size = Size(boxW, boxH),
-                cornerRadius = CornerRadius(14.dp.toPx()),
-                style = Stroke(width = 1.6.dp.toPx())
-            )
-            drawText(
-                textLayoutResult = countText,
-                topLeft = Offset(boxX + boxPadX, boxY + boxPadY)
-            )
-        }
-
-        // Compact 1 2 3 4 visual beat indicator pill during count-in, play, and listen preview
-        if (isAnimating) {
-            val barBeats = exercise.beatsPerBar.coerceIn(2, 6)
-            val activeBeat = if (phase == SessionPhase.COUNT_IN) {
-                countInBeat.coerceIn(1, barBeats)
-            } else {
-                (((floor(smoothBeat).toInt() % barBeats) + barBeats) % barBeats) + 1
-            }
-            val circleDiameter = 18.dp.toPx()
-            val circleRadius = circleDiameter / 2f
-            val circleGap = 5.dp.toPx()
-            val pillPadX = 8.dp.toPx()
-            val pillPadY = 5.dp.toPx()
-            val pillW = pillPadX * 2f + barBeats * circleDiameter + (barBeats - 1) * circleGap
-            val pillH = pillPadY * 2f + circleDiameter
-            val pillLeft = (width - pillW - 10.dp.toPx()).coerceAtLeast(10.dp.toPx())
-            val pillTop = 10.dp.toPx()
-            val activePillColor = if (phase == SessionPhase.PREVIEWING) {
-                PianoColors.TargetBlue
-            } else {
-                PianoColors.WarmGold
-            }
-
-            drawRoundRect(
-                color = PianoColors.Background.copy(alpha = 0.80f),
-                topLeft = Offset(pillLeft, pillTop),
-                size = Size(pillW, pillH),
-                cornerRadius = CornerRadius(pillH / 2f)
-            )
-            drawRoundRect(
-                color = PianoColors.Border,
-                topLeft = Offset(pillLeft, pillTop),
-                size = Size(pillW, pillH),
-                cornerRadius = CornerRadius(pillH / 2f),
-                style = Stroke(width = 1.dp.toPx())
-            )
-
-            for (b in 1..barBeats) {
-                val isCurrent = b == activeBeat
-                val cx = pillLeft + pillPadX + (b - 1) * (circleDiameter + circleGap) + circleRadius
-                val cy = pillTop + pillPadY + circleRadius
-                drawCircle(
-                    color = if (isCurrent) activePillColor else PianoColors.SurfaceElevated,
-                    radius = circleRadius,
-                    center = Offset(cx, cy)
-                )
-                val label = if (isCurrent) beatActiveLayouts[b - 1] else beatInactiveLayouts[b - 1]
-                drawText(
-                    textLayoutResult = label,
-                    topLeft = Offset(cx - label.size.width / 2f, cy - label.size.height / 2f)
-                )
-            }
-        }
     }
 }

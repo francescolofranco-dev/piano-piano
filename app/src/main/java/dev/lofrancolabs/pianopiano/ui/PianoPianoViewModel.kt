@@ -44,7 +44,7 @@ data class DetectedNoteEvent(
 
 data class PianoPianoUiState(
     val selectedExercise: Exercise,
-    val bpm: Int = selectedExercise.defaultBpm,
+    val bpm: Int = PianoPianoViewModel.DEFAULT_BPM,
     val noteNaming: NoteNamingSystem = NoteNamingSystem.ENGLISH,
     val randomDifficulty: BeginnerDifficulty = BeginnerDifficulty.BEGINNER,
     val handMode: HandMode = HandMode.RIGHT_HAND,
@@ -97,6 +97,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
         val handMode = prefs.loadHandMode()
         val sensitivity = prefs.loadMicSensitivity()
         val sourceMode = prefs.loadMicSourceMode()
+        val bpm = prefs.loadBpm(DEFAULT_BPM).coerceIn(MIN_BPM, MAX_BPM)
         val progress = prefs.loadProgress()
         val initialExercise = ExerciseGenerator.generate(
             difficulty = difficulty,
@@ -106,7 +107,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
         val (firstRight, firstLeft) = initialExpectedTargets(initialExercise)
         return PianoPianoUiState(
             selectedExercise = initialExercise,
-            bpm = initialExercise.defaultBpm,
+            bpm = bpm,
             noteNaming = naming,
             randomDifficulty = difficulty,
             handMode = handMode,
@@ -212,7 +213,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                 randomDifficulty = difficulty,
                 handMode = handMode,
                 selectedExercise = generated,
-                bpm = generated.defaultBpm,
+                bpm = it.bpm,
                 beatPosition = 0f,
                 evaluations = emptyList(),
                 expectedTargetMidi = firstRight ?: firstLeft,
@@ -248,8 +249,10 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
         if (_uiState.value.phase == SessionPhase.COUNT_IN || _uiState.value.phase == SessionPhase.PLAYING) {
             return
         }
+        val nextBpm = (_uiState.value.bpm + delta).coerceIn(MIN_BPM, MAX_BPM)
+        prefs.saveBpm(nextBpm)
         _uiState.update {
-            it.copy(bpm = (it.bpm + delta).coerceIn(MIN_BPM, MAX_BPM))
+            it.copy(bpm = nextBpm)
         }
     }
 
@@ -658,7 +661,8 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
     private fun nowMs(): Long = SystemClock.elapsedRealtimeNanos() / 1_000_000L
 
     companion object {
-        const val MIN_BPM = 40
-        const val MAX_BPM = 120
+        const val MIN_BPM = 60
+        const val DEFAULT_BPM = 60
+        const val MAX_BPM = 180
     }
 }
