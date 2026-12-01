@@ -4,12 +4,12 @@
       <stop offset="0%" stop-color="#10131A"/>
       <stop offset="100%" stop-color="#1A202D"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.316" cy="0.5" r="0.48">
+    <radialGradient id="glow" cx="0.312" cy="0.5" r="0.48">
       <stop offset="0%" stop-color="#E8B84B" stop-opacity="0.14"/>
       <stop offset="100%" stop-color="#E8B84B" stop-opacity="0"/>
     </radialGradient>
     <clipPath id="icon-clip">
-      <rect x="218" y="144" width="212" height="212" rx="46"/>
+      <rect x="214" y="144" width="212" height="212" rx="46"/>
     </clipPath>
     <filter id="icon-shadow" x="-15%" y="-15%" width="140%" height="145%">
       <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.48"/>
@@ -19,8 +19,8 @@
   <rect width="1024" height="500" fill="url(#glow)"/>
   <g filter="url(#icon-shadow)">
     <g clip-path="url(#icon-clip)">
-      <rect x="218" y="144" width="212" height="212" fill="#191D26"/>
-      <g transform="translate(218 144) scale(2.789474) translate(-16 -16)">
+      <rect x="214" y="144" width="212" height="212" fill="#191D26"/>
+      <g transform="translate(214 144) scale(2.789474) translate(-16 -16)">
     <path fill="none" stroke="#E8B84B" stroke-width="5.6" stroke-linecap="round" d="M33,41 C40,27 68,27 75,41"/>
     <circle cx="54" cy="40.5" r="4.3" fill="#E8B84B"/>
     <path fill="#E8B84B" d="M35.5,50 H41.9 V62.7 Q41.9,65.5 44.5,65.5 V78 H35.5 Q29,78 29,71.5 V56.5 Q29,50 35.5,50 Z"/>
@@ -28,11 +28,11 @@
     <path fill="#E8B84B" d="M66.1,50 H72.5 Q79,50 79,56.5 V71.5 Q79,78 72.5,78 H63.5 V65.5 Q66.1,65.5 66.1,62.7 Z"/>
       </g>
     </g>
-    <rect x="218.75" y="144.75" width="210.5" height="210.5" rx="45.25" fill="none" stroke="#E8B84B" stroke-opacity="0.24" stroke-width="1.5"/>
+    <rect x="214.75" y="144.75" width="210.5" height="210.5" rx="45.25" fill="none" stroke="#E8B84B" stroke-opacity="0.24" stroke-width="1.5"/>
   </g>
   <g font-family="Avenir Next, Helvetica Neue, Arial, sans-serif">
-    <text x="478" y="224" fill="#F6F2EA" font-size="60" font-weight="700" letter-spacing="-1.2">Piano Piano</text>
-    <text x="478" y="270" fill="#E8B84B" font-size="24" font-weight="600" letter-spacing="-0.2">Learn piano, step by step.</text>
-    <text x="478" y="306" fill="#9EA8BA" font-size="18.5" font-weight="500">Live mic pitch &amp; rhythm feedback</text>
+    <text x="474" y="224" fill="#F6F2EA" font-size="60" font-weight="700" letter-spacing="-1.2">Piano Piano</text>
+    <text x="474" y="270" fill="#E8B84B" font-size="24" font-weight="600" letter-spacing="-0.2">Learn piano, step by step.</text>
+    <text x="474" y="306" fill="#9EA8BA" font-size="18.5" font-weight="500">Live mic pitch &amp; rhythm feedback</text>
   </g>
 </svg>
