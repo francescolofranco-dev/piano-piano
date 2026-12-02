@@ -52,7 +52,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -483,7 +487,15 @@ private fun TopBarBeatIndicator(
                 fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = PianoColors.WarmGold,
-                maxLines = 1
+                maxLines = 1,
+                style = TextStyle(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    lineHeight = 10.sp,
+                    lineHeightStyle = LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Center,
+                        trim = LineHeightStyle.Trim.Both
+                    )
+                )
             )
         }
         for (beat in 1..barBeats) {
@@ -499,7 +511,16 @@ private fun TopBarBeatIndicator(
                     text = beat.toString(),
                     fontSize = 10.5.sp,
                     fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.SemiBold,
-                    color = if (isCurrent) PianoColors.Background else PianoColors.TextMuted
+                    color = if (isCurrent) PianoColors.Background else PianoColors.TextMuted,
+                    textAlign = TextAlign.Center,
+                    style = TextStyle(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        lineHeight = 10.5.sp,
+                        lineHeightStyle = LineHeightStyle(
+                            alignment = LineHeightStyle.Alignment.Center,
+                            trim = LineHeightStyle.Trim.Both
+                        )
+                    )
                 )
             }
         }
