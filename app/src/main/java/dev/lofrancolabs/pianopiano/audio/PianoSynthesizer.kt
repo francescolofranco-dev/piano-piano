@@ -2,9 +2,12 @@ package dev.lofrancolabs.pianopiano.audio
 
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.os.Process
+import android.os.SystemClock
 import dev.lofrancolabs.pianopiano.model.MidiUtils
+import java.util.PriorityQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.exp
@@ -36,9 +39,25 @@ class PianoSynthesizer {
         var gain = 0.45f
     }
 
+    private enum class EventType { NOTE_OFF, CLICK, NOTE_ON }
+
+    private class ScheduledEvent(
+        val atMonoNanos: Long,
+        val type: EventType,
+        val midi: Int,
+        val accent: Boolean,
+        val seq: Long
+    )
+
     private val lock = Any()
     private val voices = Array(MAX_VOICES) { Voice() }
     private val click = ClickState()
+    private val scheduled = PriorityQueue<ScheduledEvent>(
+        compareBy<ScheduledEvent> { it.atMonoNanos }
+            .thenBy { it.type.ordinal }
+            .thenBy { it.seq }
+    )
+    private var nextSeq = 0L
     private val running = AtomicBoolean(false)
     private var renderThread: Thread? = null
 
@@ -50,12 +69,33 @@ class PianoSynthesizer {
         val thread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val buffer = FloatArray(BUFFER_FRAMES)
+            var framesWritten = 0L
+            val ts = AudioTimestamp()
+            var haveTs = false
+            var tsFrame = 0L
+            var tsNanos = 0L
+            var lastTsPollNanos = 0L
             try {
                 track.play()
                 while (running.get()) {
-                    renderBlock(buffer)
+                    val nowMono = System.nanoTime()
+                    if (!haveTs || nowMono - lastTsPollNanos >= TIMESTAMP_POLL_INTERVAL_NANOS) {
+                        lastTsPollNanos = nowMono
+                        if (track.getTimestamp(ts) && ts.framePosition > 0L) {
+                            haveTs = true
+                            tsFrame = ts.framePosition
+                            tsNanos = ts.nanoTime
+                        }
+                    }
+                    val blockStartNanos = if (haveTs) {
+                        AudioFrameClock.presentationNanos(framesWritten, tsFrame, tsNanos, SAMPLE_RATE)
+                    } else {
+                        nowMono + AudioFrameClock.framesToNanos(track.bufferSizeInFrames.toLong(), SAMPLE_RATE)
+                    }
+                    renderBlock(buffer, blockStartNanos)
                     val written = track.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING)
                     if (written < 0) break
+                    framesWritten += written
                 }
             } catch (_: Throwable) {
                 // Track released cleanly
@@ -75,39 +115,14 @@ class PianoSynthesizer {
 
     fun noteOn(midi: Int) {
         ensureStarted()
-        val freq = MidiUtils.midiToFrequency(midi).toFloat()
         synchronized(lock) {
-            // Reuse same midi voice or pick an inactive/oldest voice
-            var target = voices.firstOrNull { !it.active }
-            if (target == null) {
-                target = voices.maxByOrNull { it.ageSeconds } ?: voices[0]
-            }
-            target.active = true
-            target.midi = midi
-            target.f0 = freq
-            target.ageSeconds = 0f
-            target.releasing = false
-            target.releaseSeconds = 0f
-
-            for (h in 0 until HARMONIC_COUNT) {
-                val harmonicOrder = (h + 1).toFloat()
-                val inharmonicMultiplier =
-                    harmonicOrder * sqrt(1f + INHARMONICITY * harmonicOrder * harmonicOrder)
-                val harmonicFreq = freq * inharmonicMultiplier
-                target.phases[h] = 0f
-                target.phaseIncrements[h] = (TWO_PI * harmonicFreq / SAMPLE_RATE).toFloat()
-            }
+            startVoiceLocked(midi)
         }
     }
 
     fun noteOff(midi: Int) {
         synchronized(lock) {
-            for (voice in voices) {
-                if (voice.active && voice.midi == midi && !voice.releasing) {
-                    voice.releasing = true
-                    voice.releaseSeconds = 0f
-                }
-            }
+            releaseVoiceLocked(midi)
         }
     }
 
@@ -125,12 +140,83 @@ class PianoSynthesizer {
     fun triggerMetronome(accent: Boolean) {
         ensureStarted()
         synchronized(lock) {
-            click.active = true
-            click.freq = if (accent) 1180f else 840f
-            click.phase = 0f
-            click.ageSeconds = 0f
-            click.gain = if (accent) 0.42f else 0.30f
+            startClickLocked(accent)
         }
+    }
+
+    fun scheduleClick(atElapsedMs: Long, accent: Boolean) {
+        enqueueEvent(atElapsedMs, EventType.CLICK, accent = accent)
+    }
+
+    fun scheduleNoteOn(midi: Int, atElapsedMs: Long) {
+        enqueueEvent(atElapsedMs, EventType.NOTE_ON, midi = midi)
+    }
+
+    fun scheduleNoteOff(midi: Int, atElapsedMs: Long) {
+        enqueueEvent(atElapsedMs, EventType.NOTE_OFF, midi = midi)
+    }
+
+    private fun enqueueEvent(
+        atElapsedMs: Long,
+        type: EventType,
+        midi: Int = -1,
+        accent: Boolean = false
+    ) {
+        ensureStarted()
+        val atMonoNanos =
+            atElapsedMs * 1_000_000L - (SystemClock.elapsedRealtimeNanos() - System.nanoTime())
+        synchronized(lock) {
+            scheduled.add(
+                ScheduledEvent(
+                    atMonoNanos = atMonoNanos,
+                    type = type,
+                    midi = midi,
+                    accent = accent,
+                    seq = nextSeq++
+                )
+            )
+        }
+    }
+
+    private fun startVoiceLocked(midi: Int) {
+        val freq = MidiUtils.midiToFrequency(midi).toFloat()
+        // Reuse same midi voice or pick an inactive/oldest voice
+        var target = voices.firstOrNull { !it.active }
+        if (target == null) {
+            target = voices.maxByOrNull { it.ageSeconds } ?: voices[0]
+        }
+        target.active = true
+        target.midi = midi
+        target.f0 = freq
+        target.ageSeconds = 0f
+        target.releasing = false
+        target.releaseSeconds = 0f
+
+        for (h in 0 until HARMONIC_COUNT) {
+            val harmonicOrder = (h + 1).toFloat()
+            val inharmonicMultiplier =
+                harmonicOrder * sqrt(1f + INHARMONICITY * harmonicOrder * harmonicOrder)
+            val harmonicFreq = freq * inharmonicMultiplier
+            target.phases[h] = 0f
+            target.phaseIncrements[h] = (TWO_PI * harmonicFreq / SAMPLE_RATE).toFloat()
+        }
+    }
+
+    private fun releaseVoiceLocked(midi: Int) {
+        for (voice in voices) {
+            if (voice.active && voice.midi == midi && !voice.releasing) {
+                voice.releasing = true
+                voice.releaseSeconds = 0f
+            }
+        }
+    }
+
+    private fun startClickLocked(accent: Boolean) {
+        click.active = true
+        click.freq = if (accent) 1180f else 840f
+        click.phase = 0f
+        click.ageSeconds = 0f
+        click.gain = if (accent) 0.42f else 0.30f
     }
 
     fun stop() {
@@ -140,6 +226,7 @@ class PianoSynthesizer {
                 voice.releasing = false
             }
             click.active = false
+            scheduled.clear()
         }
         running.set(false)
         val thread = renderThread
@@ -156,12 +243,32 @@ class PianoSynthesizer {
         stop()
     }
 
-    private fun renderBlock(out: FloatArray) {
+    private fun nextEventOffsetLocked(blockStartNanos: Long, blockFrames: Int): Int {
+        val next = scheduled.peek() ?: return -1
+        return AudioFrameClock.offsetInBlock(next.atMonoNanos, blockStartNanos, blockFrames, SAMPLE_RATE)
+    }
+
+    private fun renderBlock(out: FloatArray, blockStartNanos: Long) {
         out.fill(0f)
         val dt = 1f / SAMPLE_RATE
 
         synchronized(lock) {
+            var nextOffset = nextEventOffsetLocked(blockStartNanos, out.size)
             for (i in out.indices) {
+                while (nextOffset != -1 && nextOffset <= i) {
+                    val event = scheduled.poll() ?: break
+                    val dropStale = (event.type == EventType.CLICK || event.type == EventType.NOTE_ON) &&
+                        AudioFrameClock.isStale(event.atMonoNanos, blockStartNanos, STALE_EVENT_TOLERANCE_NANOS)
+                    if (!dropStale) {
+                        when (event.type) {
+                            EventType.NOTE_OFF -> releaseVoiceLocked(event.midi)
+                            EventType.CLICK -> startClickLocked(event.accent)
+                            EventType.NOTE_ON -> startVoiceLocked(event.midi)
+                        }
+                    }
+                    nextOffset = nextEventOffsetLocked(blockStartNanos, out.size)
+                }
+
                 var sample = 0f
 
                 for (voice in voices) {
@@ -272,6 +379,8 @@ class PianoSynthesizer {
         private const val MAX_VOICE_AGE_SECONDS = 6.0f
         private const val VOICE_GAIN = 0.28f
         private const val INHARMONICITY = 0.00018f
+        private const val TIMESTAMP_POLL_INTERVAL_NANOS = 200_000_000L
+        private const val STALE_EVENT_TOLERANCE_NANOS = 100_000_000L
         private const val TWO_PI = 2.0 * PI
         private const val TWO_PI_FLOAT = (2.0 * PI).toFloat()
         private val HARMONIC_WEIGHTS = floatArrayOf(1.0f, 0.44f, 0.22f, 0.12f, 0.06f, 0.03f)

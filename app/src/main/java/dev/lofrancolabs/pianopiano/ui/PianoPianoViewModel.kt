@@ -55,6 +55,7 @@ data class PianoPianoUiState(
     val hasMicPermission: Boolean = false,
     val phase: SessionPhase = SessionPhase.IDLE,
     val beatPosition: Float = 0f,
+    val beatClockOriginMs: Long? = null,
     val countInBeat: Int = 0,
     val beatFlashAlpha: Float = 0f,
     val micLevel: Float = 0f,
@@ -321,9 +322,6 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         sessionJob = viewModelScope.launch {
-            val activeNoteIndices = mutableSetOf<Int>()
-            var lastBeatFloor = Int.MIN_VALUE
-
             try {
                 withContext(Dispatchers.IO) {
                     captureEngine.stop() // Avoid mic picking up the preview audio
@@ -331,33 +329,45 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 delay(120L)
                 if (!isActive) return@launch
-                val startMs = nowMs() + (leadInBeats * msPerBeat).roundToLong()
+                val startMs = nowMs() + AUDIO_SCHEDULE_LEAD_MS + (leadInBeats * msPerBeat).roundToLong()
+
+                synthesizer.scheduleClick(
+                    atElapsedMs = startMs - (2 * msPerBeat).roundToLong(),
+                    accent = true
+                )
+                synthesizer.scheduleClick(
+                    atElapsedMs = startMs - msPerBeat.roundToLong(),
+                    accent = false
+                )
+                for (note in exercise.notes) {
+                    val midi = note.midiNote ?: continue
+                    synthesizer.scheduleNoteOn(
+                        midi = midi,
+                        atElapsedMs = startMs + (note.startBeat * msPerBeat).roundToLong()
+                    )
+                    synthesizer.scheduleNoteOff(
+                        midi = midi,
+                        atElapsedMs = startMs + ((note.startBeat + note.durationBeats) * msPerBeat).roundToLong()
+                    )
+                }
+
+                _uiState.update {
+                    it.copy(beatClockOriginMs = startMs)
+                }
 
                 while (isActive) {
                     val now = nowMs()
                     val beatPos = ((now - startMs) / msPerBeat).toFloat()
-                    val beatFloor = floor(beatPos).toInt()
-                    if (beatFloor > lastBeatFloor && beatFloor < exercise.totalBeats.toInt()) {
-                        lastBeatFloor = beatFloor
-                        if (beatPos < 0f) {
-                            synthesizer.triggerMetronome(accent = beatFloor == -2)
-                        }
-                    }
 
                     val activeMidisThisTick = mutableSetOf<Int>()
                     var previewRight: Int? = null
                     var previewLeft: Int? = null
-                    exercise.notes.forEachIndexed { idx, note ->
-                        val midi = note.midiNote ?: return@forEachIndexed
+                    for (note in exercise.notes) {
+                        val midi = note.midiNote ?: continue
                         val noteEnd = note.startBeat + note.durationBeats
                         if (beatPos >= note.startBeat && beatPos < noteEnd) {
                             activeMidisThisTick.add(midi)
                             if (note.hand == PianoHand.RIGHT) previewRight = midi else previewLeft = midi
-                            if (activeNoteIndices.add(idx)) {
-                                synthesizer.noteOn(midi)
-                            }
-                        } else if (activeNoteIndices.remove(idx)) {
-                            synthesizer.noteOff(midi)
                         }
                     }
 
@@ -388,6 +398,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                     it.copy(
                         phase = SessionPhase.IDLE,
                         beatPosition = 0f,
+                        beatClockOriginMs = null,
                         beatFlashAlpha = 0f,
                         previewActiveMidi = null,
                         previewActiveMidis = emptySet(),
@@ -443,7 +454,6 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         sessionJob = viewModelScope.launch {
-            var lastCountInBeatTriggered = 0
             var hasStoppedCountInSynth = false
 
             try {
@@ -461,7 +471,13 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                 delay(90L)
                 if (!isActive) return@launch
 
-                val countInStartMs = nowMs()
+                val countInStartMs = nowMs() + AUDIO_SCHEDULE_LEAD_MS
+                for (i in 0 until countInBeats) {
+                    synthesizer.scheduleClick(
+                        atElapsedMs = countInStartMs + (i * msPerBeat).roundToLong(),
+                        accent = i == 0
+                    )
+                }
                 val exerciseStartMs = countInStartMs + (countInBeats * msPerBeat).roundToLong()
                 val beat4ClearanceMs = minOf(190L, (msPerBeat * 0.36).roundToLong())
                 val beat4ClickDoneMs = countInStartMs + ((countInBeats - 1) * msPerBeat).roundToLong() + beat4ClearanceMs
@@ -476,6 +492,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update {
                     it.copy(
                         countInBeat = 1,
+                        beatClockOriginMs = exerciseStartMs,
                         evaluations = judge.snapshot()
                     )
                 }
@@ -485,9 +502,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                     val beatPos = ((now - exerciseStartMs) / msPerBeat).toFloat()
                     val phase = if (now < exerciseStartMs) SessionPhase.COUNT_IN else SessionPhase.PLAYING
 
-                    if (!hasStoppedCountInSynth &&
-                        ((lastCountInBeatTriggered >= countInBeats && now >= beat4ClickDoneMs) || phase == SessionPhase.PLAYING)
-                    ) {
+                    if (!hasStoppedCountInSynth && (now >= beat4ClickDoneMs || phase == SessionPhase.PLAYING)) {
                         hasStoppedCountInSynth = true
                         captureEngine.suppressOnsetsUntil(0L)
                         launch(Dispatchers.IO) {
@@ -496,11 +511,10 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                     }
 
                     if (phase == SessionPhase.COUNT_IN) {
-                        val elapsedCountInBeats = ((now - countInStartMs) / msPerBeat).toInt() + 1
-                        val clampedCountIn = elapsedCountInBeats.coerceIn(1, countInBeats)
-                        if (!hasStoppedCountInSynth && clampedCountIn > lastCountInBeatTriggered) {
-                            lastCountInBeatTriggered = clampedCountIn
-                            synthesizer.triggerMetronome(accent = clampedCountIn == 1)
+                        val clampedCountIn = if (now < countInStartMs) {
+                            1
+                        } else {
+                            (((now - countInStartMs) / msPerBeat).toInt() + 1).coerceIn(1, countInBeats)
                         }
                         val beatFrac = (beatPos - floor(beatPos)).coerceIn(0f, 1f)
                         val flash = if (beatFrac < 0.25f) 1f - (beatFrac / 0.25f) else 0f
@@ -550,6 +564,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                             it.copy(
                                 phase = SessionPhase.COMPLETED,
                                 beatPosition = exercise.totalBeats,
+                                beatClockOriginMs = null,
                                 beatFlashAlpha = 0f,
                                 evaluations = summary.evaluations,
                                 summary = summary,
@@ -565,6 +580,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
             } finally {
                 captureEngine.suppressOnsetsUntil(0L)
                 synthesizer.stop()
+                _uiState.update { it.copy(beatClockOriginMs = null) }
                 val phaseAtExit = _uiState.value.phase
                 if (phaseAtExit == SessionPhase.COUNT_IN || phaseAtExit == SessionPhase.PLAYING) {
                     activeJudge = null
@@ -589,6 +605,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
             state.copy(
                 phase = SessionPhase.IDLE,
                 beatPosition = 0f,
+                beatClockOriginMs = null,
                 countInBeat = 0,
                 beatFlashAlpha = 0f,
                 previewActiveMidi = null,
@@ -611,6 +628,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
             state.copy(
                 phase = SessionPhase.IDLE,
                 beatPosition = 0f,
+                beatClockOriginMs = null,
                 summary = null,
                 lastXpReward = null,
                 evaluations = emptyList(),
@@ -664,5 +682,6 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
         const val MIN_BPM = 60
         const val DEFAULT_BPM = 60
         const val MAX_BPM = 180
+        const val AUDIO_SCHEDULE_LEAD_MS = 250L
     }
 }

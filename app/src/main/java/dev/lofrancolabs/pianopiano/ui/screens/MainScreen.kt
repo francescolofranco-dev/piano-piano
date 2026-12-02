@@ -365,6 +365,7 @@ fun MainScreen(
             StaffTimelineCanvas(
                 exercise = uiState.selectedExercise,
                 bpm = uiState.bpm,
+                beatClockOriginMs = uiState.beatClockOriginMs,
                 phase = uiState.phase,
                 beatPosition = uiState.beatPosition,
                 countInBeat = uiState.countInBeat,

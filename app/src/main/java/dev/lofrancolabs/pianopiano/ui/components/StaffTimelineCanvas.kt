@@ -1,5 +1,6 @@
 package dev.lofrancolabs.pianopiano.ui.components
 
+import android.os.SystemClock
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,10 +48,14 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+// About one vsync of display pipeline delay so visual playhead matches audio presentation.
+private const val VISUAL_PRESENTATION_LEAD_NANOS = 16_000_000L
+
 @Composable
 fun StaffTimelineCanvas(
     exercise: Exercise,
     bpm: Int,
+    beatClockOriginMs: Long?,
     phase: SessionPhase,
     beatPosition: Float,
     countInBeat: Int,
@@ -62,31 +67,26 @@ fun StaffTimelineCanvas(
     val textMeasurer = rememberTextMeasurer()
     val latestBeat by rememberUpdatedState(beatPosition)
     val latestBpm by rememberUpdatedState(bpm)
+    val latestOrigin by rememberUpdatedState(beatClockOriginMs)
     var smoothBeat by remember(exercise.id) { mutableFloatStateOf(beatPosition) }
 
     val isAnimating = phase == SessionPhase.PREVIEWING ||
         phase == SessionPhase.PLAYING ||
         (phase == SessionPhase.COUNT_IN && countInBeat >= 1)
 
-    LaunchedEffect(isAnimating, exercise.id) {
+    LaunchedEffect(isAnimating, exercise.id, beatClockOriginMs) {
         if (isAnimating) {
             smoothBeat = latestBeat
-            var prevFrameNanos = 0L
             while (true) {
                 withInfiniteAnimationFrameNanos { frameNanos ->
-                    if (prevFrameNanos != 0L) {
-                        val dtSec = ((frameNanos - prevFrameNanos).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
-                        val predicted = smoothBeat + dtSec * (latestBpm / 60f)
-                        val target = latestBeat
-                        smoothBeat = if (abs(predicted - target) > 0.14f) {
-                            target
-                        } else {
-                            predicted + (target - predicted) * 0.25f
-                        }
+                    val origin = latestOrigin
+                    if (origin != null) {
+                        val elapsedNanos =
+                            frameNanos + (SystemClock.elapsedRealtimeNanos() - System.nanoTime()) + VISUAL_PRESENTATION_LEAD_NANOS
+                        smoothBeat = ((elapsedNanos - origin * 1_000_000L) / (60_000_000_000.0 / latestBpm)).toFloat()
                     } else {
                         smoothBeat = latestBeat
                     }
-                    prevFrameNanos = frameNanos
                 }
             }
         } else {
