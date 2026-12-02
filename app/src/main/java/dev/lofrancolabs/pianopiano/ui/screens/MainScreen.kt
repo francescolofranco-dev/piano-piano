@@ -3,7 +3,6 @@ package dev.lofrancolabs.pianopiano.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -66,11 +65,9 @@ import dev.lofrancolabs.pianopiano.model.MicSensitivity
 import dev.lofrancolabs.pianopiano.model.MicSourceMode
 import dev.lofrancolabs.pianopiano.model.MidiUtils
 import dev.lofrancolabs.pianopiano.model.NoteNamingSystem
-import dev.lofrancolabs.pianopiano.model.PitchVerdict
 import dev.lofrancolabs.pianopiano.model.SessionPhase
 import dev.lofrancolabs.pianopiano.ui.PianoPianoUiState
 import dev.lofrancolabs.pianopiano.ui.components.AppMenuDrawer
-import dev.lofrancolabs.pianopiano.ui.components.InteractivePianoKeyboard
 import dev.lofrancolabs.pianopiano.ui.components.StaffTimelineCanvas
 import dev.lofrancolabs.pianopiano.ui.theme.PianoColors
 import kotlinx.coroutines.launch
@@ -103,16 +100,6 @@ fun MainScreen(
     val isPreviewing = uiState.phase == SessionPhase.PREVIEWING
     val showBeatIndicator = isActivePractice || isPreviewing
 
-    val staffWeight by animateFloatAsState(
-        targetValue = if (isActivePractice) 3.6f else 2.25f,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-        label = "staffWeight"
-    )
-    val keyboardWeight by animateFloatAsState(
-        targetValue = if (isActivePractice) 0.78f else 1.0f,
-        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-        label = "keyboardWeight"
-    )
     val outerVerticalPad by animateDpAsState(
         targetValue = if (isActivePractice) 2.dp else 4.dp,
         animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
@@ -386,40 +373,7 @@ fun MainScreen(
                 noteNaming = uiState.noteNaming,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(staffWeight)
-            )
-
-            // Bottom Dock: Visual 2-Octave Piano Keyboard Guide (C3 - C5)
-            val activeHolds = uiState.evaluations.filter {
-                it.activeHoldStartMs != null && it.activeHoldEndMs == null
-            }
-            val heldCorrectMidis = activeHolds
-                .filter { it.pitchVerdict == PitchVerdict.CORRECT }
-                .mapNotNull { it.playedMidi }
-                .toSet()
-            val heldWrongMidis = activeHolds
-                .filter { it.pitchVerdict == PitchVerdict.WRONG_KEY }
-                .mapNotNull { it.playedMidi }
-                .toSet()
-            val effectiveHeardMidis = uiState.heardMidis.ifEmpty {
-                uiState.heardMidi?.let(::setOf) ?: emptySet()
-            }
-            val effectivePreviewMidis = uiState.previewActiveMidis.ifEmpty {
-                uiState.previewActiveMidi?.let(::setOf) ?: emptySet()
-            }
-            InteractivePianoKeyboard(
-                expectedRightMidi = uiState.expectedRightMidi,
-                expectedLeftMidi = uiState.expectedLeftMidi,
-                heardMidis = effectiveHeardMidis,
-                previewActiveMidis = effectivePreviewMidis,
-                isPlaying = uiState.phase == SessionPhase.PLAYING,
-                heldCorrectMidis = heldCorrectMidis,
-                heldWrongMidis = heldWrongMidis,
-                noteNaming = uiState.noteNaming,
-                showLeftOctaveLabels = uiState.selectedExercise.usesLeftHand,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(keyboardWeight)
+                    .weight(1f)
             )
         }
     }

@@ -23,8 +23,8 @@ Practise dynamically generated 4/4 drills tailored to your level:
 • Right Hand, Left Hand, Two Hands (alternating bars), and Together (simultaneous) modes
 • Adjustable tempo (BPM) and one-tap Next continuous practice
 
-GRAND STAFF, KEYBOARD GUIDE & SOLFEGE
-Follow clear Treble, Bass, or linked Grand Staff notation with R and L hand markers alongside a colour-coded 2-octave (C3–C5) keyboard guide. Switch anytime between English (C, D, E) and Solfege (Do, Re, Mi) note names, or tap Listen to hear the built-in piano preview before you play.
+GRAND STAFF & SOLFEGE
+Follow clear Treble, Bass, or linked Grand Staff notation with R and L hand markers. Switch anytime between English (C, D, E) and Solfege (Do, Re, Mi) note names, or tap Listen to hear the built-in piano preview before you play.
 
 TUNER-GRADE NOTE DETECTION TEST
 Verify your piano and room acoustics in seconds with the live Note Detection Test — featuring an RMS trigger meter, recent strike readout, Sensitivity controls, Microphone Input modes, and one-tap noise-floor calibration.
