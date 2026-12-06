@@ -19,7 +19,15 @@ import kotlin.math.tanh
 /**
  * Low-latency polyphonic piano synthesizer + woodblock metronome using AudioTrack.
  */
-class PianoSynthesizer {
+class PianoSynthesizer internal constructor(
+    private val clockOffsetNanosProvider: () -> Long,
+    private val autoStart: Boolean
+) {
+    constructor() : this(
+        clockOffsetNanosProvider = { SystemClock.elapsedRealtimeNanos() - System.nanoTime() },
+        autoStart = true
+    )
+
     private class Voice {
         var active = false
         var midi = -1
@@ -29,6 +37,10 @@ class PianoSynthesizer {
         var releaseSeconds = 0f
         val phases = FloatArray(HARMONIC_COUNT)
         val phaseIncrements = FloatArray(HARMONIC_COUNT)
+        val harmonicWeights = FloatArray(HARMONIC_COUNT)
+        var harmonicDecaySlope = 0.42f
+        var voiceGain = VOICE_GAIN
+        var hammerMultiplier = 2.5f
     }
 
     private class ClickState {
@@ -58,6 +70,7 @@ class PianoSynthesizer {
             .thenBy { it.seq }
     )
     private var nextSeq = 0L
+    private var sessionClockOffsetNanos: Long? = null
     private val running = AtomicBoolean(false)
     private var renderThread: Thread? = null
 
@@ -114,7 +127,7 @@ class PianoSynthesizer {
     }
 
     fun noteOn(midi: Int) {
-        ensureStarted()
+        if (autoStart) ensureStarted()
         synchronized(lock) {
             startVoiceLocked(midi)
         }
@@ -138,7 +151,7 @@ class PianoSynthesizer {
     }
 
     fun triggerMetronome(accent: Boolean) {
-        ensureStarted()
+        if (autoStart) ensureStarted()
         synchronized(lock) {
             startClickLocked(accent)
         }
@@ -162,10 +175,12 @@ class PianoSynthesizer {
         midi: Int = -1,
         accent: Boolean = false
     ) {
-        ensureStarted()
-        val atMonoNanos =
-            atElapsedMs * 1_000_000L - (SystemClock.elapsedRealtimeNanos() - System.nanoTime())
+        if (autoStart) ensureStarted()
         synchronized(lock) {
+            val offset = sessionClockOffsetNanos ?: clockOffsetNanosProvider().also {
+                sessionClockOffsetNanos = it
+            }
+            val atMonoNanos = atElapsedMs * 1_000_000L - offset
             scheduled.add(
                 ScheduledEvent(
                     atMonoNanos = atMonoNanos,
@@ -192,6 +207,24 @@ class PianoSynthesizer {
         target.releasing = false
         target.releaseSeconds = 0f
 
+        val bassBlend = ((60f - midi) / 12f).coerceIn(0f, 1f)
+        var sumSq = 0f
+        for (h in 0 until HARMONIC_COUNT) {
+            val w = TREBLE_HARMONIC_WEIGHTS[h] * (1f - bassBlend) +
+                BASS_HARMONIC_WEIGHTS[h] * bassBlend
+            target.harmonicWeights[h] = w
+            sumSq += w * w
+        }
+        if (sumSq > 0f && bassBlend > 0f) {
+            val scale = TREBLE_L2_NORM / sqrt(sumSq)
+            for (h in 0 until HARMONIC_COUNT) {
+                target.harmonicWeights[h] *= scale
+            }
+        }
+        target.harmonicDecaySlope = 0.42f - 0.18f * bassBlend
+        target.voiceGain = VOICE_GAIN * (1f + 0.25f * bassBlend)
+        target.hammerMultiplier = 2.5f + 1.5f * bassBlend
+
         for (h in 0 until HARMONIC_COUNT) {
             val harmonicOrder = (h + 1).toFloat()
             val inharmonicMultiplier =
@@ -203,11 +236,12 @@ class PianoSynthesizer {
     }
 
     private fun releaseVoiceLocked(midi: Int) {
-        for (voice in voices) {
-            if (voice.active && voice.midi == midi && !voice.releasing) {
-                voice.releasing = true
-                voice.releaseSeconds = 0f
-            }
+        val target = voices
+            .filter { it.active && it.midi == midi && !it.releasing }
+            .maxByOrNull { it.ageSeconds }
+        if (target != null) {
+            target.releasing = true
+            target.releaseSeconds = 0f
         }
     }
 
@@ -227,6 +261,7 @@ class PianoSynthesizer {
             }
             click.active = false
             scheduled.clear()
+            sessionClockOffsetNanos = null
         }
         running.set(false)
         val thread = renderThread
@@ -248,7 +283,7 @@ class PianoSynthesizer {
         return AudioFrameClock.offsetInBlock(next.atMonoNanos, blockStartNanos, blockFrames, SAMPLE_RATE)
     }
 
-    private fun renderBlock(out: FloatArray, blockStartNanos: Long) {
+    internal fun renderBlock(out: FloatArray, blockStartNanos: Long) {
         out.fill(0f)
         val dt = 1f / SAMPLE_RATE
 
@@ -292,7 +327,7 @@ class PianoSynthesizer {
 
                     var harmonicSum = 0f
                     for (h in 0 until HARMONIC_COUNT) {
-                        val amp = HARMONIC_WEIGHTS[h] * exp(-t * baseDecay * (1f + 0.42f * h))
+                        val amp = voice.harmonicWeights[h] * exp(-t * baseDecay * (1f + voice.harmonicDecaySlope * h))
                         harmonicSum += amp * sin(voice.phases[h].toDouble()).toFloat()
                         var nextPhase = voice.phases[h] + voice.phaseIncrements[h]
                         if (nextPhase >= TWO_PI_FLOAT) nextPhase -= TWO_PI_FLOAT
@@ -301,12 +336,12 @@ class PianoSynthesizer {
 
                     // Brief hammer transient in first 8ms
                     val hammerTransient = if (t < 0.008f) {
-                        0.08f * sin(TWO_PI * voice.f0 * 2.5f * t).toFloat() * (1f - t / 0.008f)
+                        0.08f * sin(TWO_PI * voice.f0 * voice.hammerMultiplier * t).toFloat() * (1f - t / 0.008f)
                     } else {
                         0f
                     }
 
-                    sample += (harmonicSum + hammerTransient) * attack * releaseEnv * VOICE_GAIN
+                    sample += (harmonicSum + hammerTransient) * attack * releaseEnv * voice.voiceGain
                     voice.ageSeconds += dt
                     if (voice.ageSeconds > MAX_VOICE_AGE_SECONDS) {
                         voice.active = false
@@ -383,6 +418,8 @@ class PianoSynthesizer {
         private const val STALE_EVENT_TOLERANCE_NANOS = 100_000_000L
         private const val TWO_PI = 2.0 * PI
         private const val TWO_PI_FLOAT = (2.0 * PI).toFloat()
-        private val HARMONIC_WEIGHTS = floatArrayOf(1.0f, 0.44f, 0.22f, 0.12f, 0.06f, 0.03f)
+        private val TREBLE_HARMONIC_WEIGHTS = floatArrayOf(1.0f, 0.44f, 0.22f, 0.12f, 0.06f, 0.03f)
+        private val BASS_HARMONIC_WEIGHTS = floatArrayOf(0.75f, 0.90f, 0.68f, 0.44f, 0.26f, 0.15f)
+        private val TREBLE_L2_NORM = sqrt(TREBLE_HARMONIC_WEIGHTS.sumOf { (it * it).toDouble() }).toFloat()
     }
 }
