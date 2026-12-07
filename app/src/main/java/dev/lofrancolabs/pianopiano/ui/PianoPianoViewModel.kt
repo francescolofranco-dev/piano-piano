@@ -435,8 +435,13 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
         val msPerBeat = 60_000.0 / bpm
         val countInBeats = 4
         val (firstRight, firstLeft) = initialExpectedTargets(exercise)
-        val firstNoteLabel = (firstRight ?: firstLeft)
-            ?.let { m -> MidiUtils.midiToName(m, state.noteNaming) } ?: "first note"
+        val countInMessage = if (exercise.difficulty.assists.showNoteNames) {
+            val firstNoteLabel = (firstRight ?: firstLeft)
+                ?.let { m -> MidiUtils.midiToName(m, state.noteNaming) } ?: "first note"
+            "Count-in: get ready on $firstNoteLabel"
+        } else {
+            "Count-in: get ready..."
+        }
         captureEngine.setPolyphonicMode(exercise.hasSimultaneousNotes)
         _uiState.update {
             it.copy(
@@ -449,7 +454,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                 expectedTargetMidi = firstRight ?: firstLeft,
                 expectedRightMidi = firstRight,
                 expectedLeftMidi = firstLeft,
-                statusMessage = "Count-in: get ready on $firstNoteLabel"
+                statusMessage = countInMessage
             )
         }
 

@@ -466,5 +466,10 @@ private fun difficultySubtitle(
         BeginnerDifficulty.INTERMEDIATE -> "10–12 bars"
         BeginnerDifficulty.ADVANCED -> "16–20 bars"
     }
-    return "$range • $bars"
+    val assistsHint = when (diff) {
+        BeginnerDifficulty.BEGINNER -> "Note names • fingers • hand colors"
+        BeginnerDifficulty.INTERMEDIATE -> "Fingers only • no note names or HUD"
+        BeginnerDifficulty.ADVANCED -> "Pure sheet music • minimal UI"
+    }
+    return "$range • $bars\n$assistsHint"
 }

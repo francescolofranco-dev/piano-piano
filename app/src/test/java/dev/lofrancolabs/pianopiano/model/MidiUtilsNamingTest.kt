@@ -1,6 +1,8 @@
 package dev.lofrancolabs.pianopiano.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MidiUtilsNamingTest {
@@ -42,11 +44,63 @@ class MidiUtilsNamingTest {
     }
 
     @Test
-    fun computesBassStaffStepsCorrectlyForG2ToC4() {
+    fun computesTrebleAndBassStaffStepsCorrectly() {
+        assertEquals(-2, MidiUtils.trebleStaffStepFromE4(60)) // C4 ledger line below treble
+        assertEquals(0, MidiUtils.trebleStaffStepFromE4(64))  // E4 bottom line
+        assertEquals(2, MidiUtils.trebleStaffStepFromE4(67))  // G4 line 2
+        assertEquals(4, MidiUtils.trebleStaffStepFromE4(71))  // B4 middle line
+        assertEquals(5, MidiUtils.trebleStaffStepFromE4(72))  // C5 space 3
+        assertEquals(8, MidiUtils.trebleStaffStepFromE4(77))  // F5 top line
+
         assertEquals(0, MidiUtils.bassStaffStepFromG2(43))  // G2 bottom line
         assertEquals(3, MidiUtils.bassStaffStepFromG2(48))  // C3 space 2
         assertEquals(6, MidiUtils.bassStaffStepFromG2(53))  // F3 line 4
         assertEquals(8, MidiUtils.bassStaffStepFromG2(57))  // A3 top line
         assertEquals(10, MidiUtils.bassStaffStepFromG2(60)) // C4 ledger line above bass staff
+    }
+
+    @Test
+    fun difficultyAssistsProgressivelyRemoveScaffolding() {
+        val beg = BeginnerDifficulty.BEGINNER.assists
+        assertTrue(beg.showNoteNames)
+        assertTrue(beg.showFingerNumbers)
+        assertEquals(HandCueLevel.FULL, beg.handCueLevel)
+        assertTrue(beg.showSustainRibbons)
+        assertTrue(beg.showLiveNoteHighlights)
+        assertTrue(beg.showLiveFeedbackBadges)
+        assertTrue(beg.showBeatGrid)
+        assertTrue(beg.showBeatFlash)
+        assertTrue(beg.showPlayingBeatCounter)
+        assertTrue(beg.showExerciseProgressBar)
+        assertTrue(beg.showLiveHeardNoteDuringPlay)
+        assertFalse(beg.minimalActiveUi)
+
+        val inter = BeginnerDifficulty.INTERMEDIATE.assists
+        assertFalse(inter.showNoteNames)
+        assertTrue(inter.showFingerNumbers)
+        assertEquals(HandCueLevel.SUBTLE, inter.handCueLevel)
+        assertTrue(inter.showSustainRibbons)
+        assertTrue(inter.showLiveNoteHighlights)
+        assertFalse(inter.showLiveFeedbackBadges)
+        assertFalse(inter.showBeatGrid)
+        assertTrue(inter.showBeatFlash)
+        assertFalse(inter.showPlayingBeatCounter)
+        assertFalse(inter.showExerciseProgressBar)
+        assertFalse(inter.showLiveHeardNoteDuringPlay)
+        assertFalse(inter.minimalActiveUi)
+
+        val adv = BeginnerDifficulty.ADVANCED.assists
+        assertFalse(adv.showNoteNames)
+        assertFalse(adv.showFingerNumbers)
+        assertEquals(HandCueLevel.NONE, adv.handCueLevel)
+        assertFalse(adv.showSustainRibbons)
+        assertFalse(adv.showLiveNoteHighlights)
+        assertFalse(adv.showLiveFeedbackBadges)
+        assertFalse(adv.showBeatGrid)
+        assertFalse(adv.showBeatFlash)
+        assertFalse(adv.showPlayingBeatCounter)
+        assertFalse(adv.showExerciseProgressBar)
+        assertFalse(adv.showLiveHeardNoteDuringPlay)
+        assertTrue(adv.minimalActiveUi)
     }
 }

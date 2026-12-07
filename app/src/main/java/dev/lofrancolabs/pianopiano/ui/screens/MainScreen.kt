@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
@@ -96,9 +98,16 @@ fun MainScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
 
+    val assists = uiState.selectedExercise.difficulty.assists
     val isActivePractice = uiState.phase == SessionPhase.COUNT_IN || uiState.phase == SessionPhase.PLAYING
+    val isPlaying = uiState.phase == SessionPhase.PLAYING
     val isPreviewing = uiState.phase == SessionPhase.PREVIEWING
-    val showBeatIndicator = isActivePractice || isPreviewing
+    val isMinimalRunning = isPlaying && assists.minimalActiveUi
+    val showBeatIndicator = uiState.phase == SessionPhase.COUNT_IN ||
+        (isPlaying && assists.showPlayingBeatCounter) ||
+        (isPreviewing && assists.showPlayingBeatCounter)
+    val showProgressBar = isPlaying && assists.showExerciseProgressBar && uiState.selectedExercise.totalBeats > 0f
+    val showHeardInSubtitle = !isPlaying || assists.showLiveHeardNoteDuringPlay
 
     val outerVerticalPad by animateDpAsState(
         targetValue = if (isActivePractice) 2.dp else 4.dp,
@@ -143,239 +152,441 @@ fun MainScreen(
             )
         }
     ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(PianoColors.Background)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 10.dp, vertical = outerVerticalPad),
-            verticalArrangement = Arrangement.spacedBy(verticalGap)
         ) {
-            // Single Slim Landscape Top Control Bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                IconButton(
-                    onClick = { coroutineScope.launch { drawerState.open() } },
-                    enabled = !isActivePractice,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Menu,
-                        contentDescription = "Open menu",
-                        tint = PianoColors.TextPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+            val isPortrait = maxHeight > maxWidth
+            val horizontalPad = if (isPortrait) 12.dp else 10.dp
+            val portraitActionHeight = 42.dp
 
-                // Title, inline status/BPM, and Level badge
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = !isActivePractice) {
-                            coroutineScope.launch { drawerState.open() }
-                        }
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f, fill = false)) {
-                        Text(
-                            text = uiState.selectedExercise.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = PianoColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val heardText = if (uiState.heardMidis.isNotEmpty()) {
-                            uiState.heardMidis.sorted().joinToString(" + ") { midi ->
-                                MidiUtils.midiToName(midi, uiState.noteNaming)
-                            }
-                        } else {
-                            uiState.heardMidi?.let { midi -> MidiUtils.midiToName(midi, uiState.noteNaming) }
-                        }
-                        val heardSuffix = heardText?.let { " • $it" }.orEmpty()
-                        val subtitleText = uiState.statusMessage
-                            ?: "${uiState.bpm} BPM • ${uiState.handMode.shortLabel}$heardSuffix"
-                        val subtitleColor = when {
-                            uiState.statusMessage != null -> PianoColors.WarmGold
-                            heardText != null -> PianoColors.Emerald
-                            else -> PianoColors.TextMuted
-                        }
-                        Text(
-                            text = subtitleText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = subtitleColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+            val heardText = if (showHeardInSubtitle) {
+                if (uiState.heardMidis.isNotEmpty()) {
+                    uiState.heardMidis.sorted().joinToString(" + ") { midi ->
+                        MidiUtils.midiToName(midi, uiState.noteNaming)
                     }
-
-                    Text(
-                        text = "Lv ${uiState.playerProgress.level}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = PianoColors.WarmGold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(PianoColors.WarmGold.copy(alpha = 0.14f))
-                            .border(1.dp, PianoColors.WarmGold.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
+                } else {
+                    uiState.heardMidi?.let { midi -> MidiUtils.midiToName(midi, uiState.noteNaming) }
                 }
-
-                // Center Beat / Count-In Indicator (outside pentagram so it never covers notes)
-                AnimatedVisibility(
-                    visible = showBeatIndicator,
-                    enter = fadeIn(tween(150)),
-                    exit = fadeOut(tween(150))
-                ) {
-                    TopBarBeatIndicator(
-                        phase = uiState.phase,
-                        countInBeat = uiState.countInBeat,
-                        beatPosition = uiState.beatPosition,
-                        beatsPerBar = uiState.selectedExercise.beatsPerBar
-                    )
-                }
-
-                // Right Inline Action Buttons
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val buttonPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                    Button(
-                        onClick = {
-                            if (!uiState.hasMicPermission) {
-                                onRequestMicPermission()
-                            } else {
-                                onStartOrStopPractice()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isActivePractice) PianoColors.Coral else PianoColors.Emerald,
-                            contentColor = PianoColors.Background
-                        ),
-                        contentPadding = buttonPadding,
-                        modifier = Modifier.height(actionButtonHeight)
-                    ) {
-                        Icon(
-                            imageVector = if (isActivePractice) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isActivePractice) "Stop" else "Start",
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = if (isActivePractice) "Stop" else "Play",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onPreview,
-                        enabled = !isActivePractice && uiState.phase != SessionPhase.CALIBRATING,
-                        contentPadding = buttonPadding,
-                        modifier = Modifier.height(actionButtonHeight)
-                    ) {
-                        Icon(
-                            imageVector = if (isPreviewing) Icons.Rounded.Stop else Icons.Rounded.Headphones,
-                            contentDescription = "Listen",
-                            tint = PianoColors.TargetBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = if (isPreviewing) "Stop" else "Listen",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = PianoColors.TextPrimary,
-                            maxLines = 1
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onNextExercise,
-                        enabled = uiState.phase != SessionPhase.CALIBRATING,
-                        contentPadding = buttonPadding,
-                        modifier = Modifier.height(actionButtonHeight)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = "Next exercise",
-                            tint = PianoColors.WarmGold,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text(
-                            text = "Next",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = PianoColors.WarmGold,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                }
+            } else {
+                null
+            }
+            val heardSuffix = heardText?.let { " • $it" }.orEmpty()
+            val subtitleText = uiState.statusMessage
+                ?: "${uiState.bpm} BPM • ${uiState.handMode.shortLabel}$heardSuffix"
+            val subtitleColor = when {
+                uiState.statusMessage != null -> PianoColors.WarmGold
+                heardText != null -> PianoColors.Emerald
+                else -> PianoColors.TextMuted
             }
 
-            // Compact permission rationale banner when Microphone lacks permission
-            if (!uiState.hasMicPermission) {
-                Row(
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = horizontalPad, vertical = outerVerticalPad),
+                verticalArrangement = Arrangement.spacedBy(verticalGap)
+            ) {
+                if (isPortrait) {
+                    // Portrait Header: Menu + Title/Status + Level Badge (hidden on minimal active UI)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        IconButton(
+                            onClick = { coroutineScope.launch { drawerState.open() } },
+                            enabled = !isActivePractice,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Menu,
+                                contentDescription = "Open menu",
+                                tint = PianoColors.TextPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = !isActivePractice) {
+                                    coroutineScope.launch { drawerState.open() }
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = uiState.selectedExercise.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PianoColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = subtitleColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (!isMinimalRunning) {
+                            Text(
+                                text = "Lv ${uiState.playerProgress.level}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PianoColors.WarmGold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(PianoColors.WarmGold.copy(alpha = 0.14f))
+                                    .border(1.dp, PianoColors.WarmGold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !isActivePractice) {
+                                        coroutineScope.launch { drawerState.open() }
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showBeatIndicator,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(150))
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TopBarBeatIndicator(
+                                phase = uiState.phase,
+                                countInBeat = uiState.countInBeat,
+                                beatPosition = uiState.beatPosition,
+                                beatsPerBar = uiState.selectedExercise.beatsPerBar
+                            )
+                        }
+                    }
+                } else {
+                    // Single Slim Landscape Top Control Bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IconButton(
+                            onClick = { coroutineScope.launch { drawerState.open() } },
+                            enabled = !isActivePractice,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Menu,
+                                contentDescription = "Open menu",
+                                tint = PianoColors.TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        // Title, inline status/BPM, and Level badge
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = !isActivePractice) {
+                                    coroutineScope.launch { drawerState.open() }
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Text(
+                                    text = uiState.selectedExercise.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PianoColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = subtitleText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = subtitleColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (!isMinimalRunning) {
+                                Text(
+                                    text = "Lv ${uiState.playerProgress.level}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PianoColors.WarmGold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(PianoColors.WarmGold.copy(alpha = 0.14f))
+                                        .border(1.dp, PianoColors.WarmGold.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        // Center Beat / Count-In Indicator (outside pentagram so it never covers notes)
+                        AnimatedVisibility(
+                            visible = showBeatIndicator,
+                            enter = fadeIn(tween(150)),
+                            exit = fadeOut(tween(150))
+                        ) {
+                            TopBarBeatIndicator(
+                                phase = uiState.phase,
+                                countInBeat = uiState.countInBeat,
+                                beatPosition = uiState.beatPosition,
+                                beatsPerBar = uiState.selectedExercise.beatsPerBar
+                            )
+                        }
+
+                        // Right Inline Action Buttons
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val buttonPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                            Button(
+                                onClick = {
+                                    if (!uiState.hasMicPermission) {
+                                        onRequestMicPermission()
+                                    } else {
+                                        onStartOrStopPractice()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isActivePractice) PianoColors.Coral else PianoColors.Emerald,
+                                    contentColor = PianoColors.Background
+                                ),
+                                contentPadding = buttonPadding,
+                                modifier = Modifier.height(actionButtonHeight)
+                            ) {
+                                Icon(
+                                    imageVector = if (isActivePractice) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isActivePractice) "Stop" else "Start",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = if (isActivePractice) "Stop" else "Play",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+
+                            if (!isMinimalRunning) {
+                                OutlinedButton(
+                                    onClick = onPreview,
+                                    enabled = !isActivePractice && uiState.phase != SessionPhase.CALIBRATING,
+                                    contentPadding = buttonPadding,
+                                    modifier = Modifier.height(actionButtonHeight)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPreviewing) Icons.Rounded.Stop else Icons.Rounded.Headphones,
+                                        contentDescription = "Listen",
+                                        tint = PianoColors.TargetBlue,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = if (isPreviewing) "Stop" else "Listen",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PianoColors.TextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = onNextExercise,
+                                    enabled = uiState.phase != SessionPhase.CALIBRATING,
+                                    contentPadding = buttonPadding,
+                                    modifier = Modifier.height(actionButtonHeight)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipNext,
+                                        contentDescription = "Next exercise",
+                                        tint = PianoColors.WarmGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Text(
+                                        text = "Next",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PianoColors.WarmGold,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Compact permission rationale banner when Microphone lacks permission
+                if (!uiState.hasMicPermission) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(PianoColors.WarmGold.copy(alpha = 0.14f))
+                            .border(1.dp, PianoColors.WarmGold.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Allow Microphone access so Piano Piano can listen to your acoustic piano.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PianoColors.TextPrimary,
+                            maxLines = if (isPortrait) 2 else 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onRequestMicPermission,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PianoColors.WarmGold,
+                                contentColor = PianoColors.Background
+                            ),
+                            modifier = Modifier.height(28.dp)
+                        ) {
+                            Text(
+                                text = "Allow Mic",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // Exercise Progress Bar (shown only on Beginner difficulty during active play)
+                if (showProgressBar) {
+                    val progressFraction = (uiState.beatPosition / uiState.selectedExercise.totalBeats)
+                        .coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { progressFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = PianoColors.WarmGold,
+                        trackColor = PianoColors.SurfaceElevated
+                    )
+                }
+
+                // Center Stage: Classical Pentagram Staff + Subtle Proportional Sustain Ribbons
+                StaffTimelineCanvas(
+                    exercise = uiState.selectedExercise,
+                    bpm = uiState.bpm,
+                    beatClockOriginMs = uiState.beatClockOriginMs,
+                    phase = uiState.phase,
+                    beatPosition = uiState.beatPosition,
+                    countInBeat = uiState.countInBeat,
+                    beatFlashAlpha = uiState.beatFlashAlpha,
+                    evaluations = uiState.evaluations,
+                    noteNaming = uiState.noteNaming,
+                    assists = assists,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(PianoColors.WarmGold.copy(alpha = 0.14f))
-                        .border(1.dp, PianoColors.WarmGold.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Allow Microphone access so Piano Piano can listen to your acoustic piano.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PianoColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = onRequestMicPermission,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PianoColors.WarmGold,
-                            contentColor = PianoColors.Background
-                        ),
-                        modifier = Modifier.height(28.dp)
+                        .weight(1f)
+                )
+
+                // Portrait Bottom Action Bar
+                if (isPortrait) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Allow Mic",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Button(
+                            onClick = {
+                                if (!uiState.hasMicPermission) {
+                                    onRequestMicPermission()
+                                } else {
+                                    onStartOrStopPractice()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isActivePractice) PianoColors.Coral else PianoColors.Emerald,
+                                contentColor = PianoColors.Background
+                            ),
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .height(portraitActionHeight)
+                        ) {
+                            Icon(
+                                imageVector = if (isActivePractice) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isActivePractice) "Stop" else "Start",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (isActivePractice) "Stop" else "Play",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+
+                        if (!isMinimalRunning) {
+                            OutlinedButton(
+                                onClick = onPreview,
+                                enabled = !isActivePractice && uiState.phase != SessionPhase.CALIBRATING,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(portraitActionHeight)
+                            ) {
+                                Icon(
+                                    imageVector = if (isPreviewing) Icons.Rounded.Stop else Icons.Rounded.Headphones,
+                                    contentDescription = "Listen",
+                                    tint = PianoColors.TargetBlue,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isPreviewing) "Stop" else "Listen",
+                                    color = PianoColors.TextPrimary,
+                                    maxLines = 1
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onNextExercise,
+                                enabled = uiState.phase != SessionPhase.CALIBRATING,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(portraitActionHeight)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = "Next exercise",
+                                    tint = PianoColors.WarmGold,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = "Next",
+                                    color = PianoColors.WarmGold,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             }
-
-            // Center Stage: Classical Pentagram Staff + Subtle Proportional Sustain Ribbons
-            StaffTimelineCanvas(
-                exercise = uiState.selectedExercise,
-                bpm = uiState.bpm,
-                beatClockOriginMs = uiState.beatClockOriginMs,
-                phase = uiState.phase,
-                beatPosition = uiState.beatPosition,
-                countInBeat = uiState.countInBeat,
-                beatFlashAlpha = uiState.beatFlashAlpha,
-                evaluations = uiState.evaluations,
-                noteNaming = uiState.noteNaming,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
         }
     }
 

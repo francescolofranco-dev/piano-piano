@@ -9,6 +9,27 @@ enum class NoteNamingSystem(val displayName: String, val example: String) {
     SOLFEGE("Italian / Spanish (Do, Re, Mi)", "Do4, Fa#4, Sol4")
 }
 
+enum class HandCueLevel {
+    FULL,
+    SUBTLE,
+    NONE
+}
+
+data class DifficultyAssists(
+    val showNoteNames: Boolean,
+    val showFingerNumbers: Boolean,
+    val handCueLevel: HandCueLevel,
+    val showSustainRibbons: Boolean,
+    val showLiveNoteHighlights: Boolean,
+    val showLiveFeedbackBadges: Boolean,
+    val showBeatGrid: Boolean,
+    val showBeatFlash: Boolean,
+    val showPlayingBeatCounter: Boolean,
+    val showExerciseProgressBar: Boolean,
+    val showLiveHeardNoteDuringPlay: Boolean,
+    val minimalActiveUi: Boolean
+)
+
 enum class BeginnerDifficulty(
     val label: String,
     val shortTag: String,
@@ -17,7 +38,55 @@ enum class BeginnerDifficulty(
 ) {
     BEGINNER("Beginner", "Beginner", "C4–E4 • 6–8 bars", 30),
     INTERMEDIATE("Intermediate", "Intermediate", "C4–G4 • 10–12 bars", 50),
-    ADVANCED("Advanced", "Advanced", "C4–C5 • 16–20 bars", 75)
+    ADVANCED("Advanced", "Advanced", "C4–C5 • 16–20 bars", 75);
+
+    val assists: DifficultyAssists
+        get() = when (this) {
+            BEGINNER -> DifficultyAssists(
+                showNoteNames = true,
+                showFingerNumbers = true,
+                handCueLevel = HandCueLevel.FULL,
+                showSustainRibbons = true,
+                showLiveNoteHighlights = true,
+                showLiveFeedbackBadges = true,
+                showBeatGrid = true,
+                showBeatFlash = true,
+                showPlayingBeatCounter = true,
+                showExerciseProgressBar = true,
+                showLiveHeardNoteDuringPlay = true,
+                minimalActiveUi = false
+            )
+
+            INTERMEDIATE -> DifficultyAssists(
+                showNoteNames = false,
+                showFingerNumbers = true,
+                handCueLevel = HandCueLevel.SUBTLE,
+                showSustainRibbons = true,
+                showLiveNoteHighlights = true,
+                showLiveFeedbackBadges = false,
+                showBeatGrid = false,
+                showBeatFlash = true,
+                showPlayingBeatCounter = false,
+                showExerciseProgressBar = false,
+                showLiveHeardNoteDuringPlay = false,
+                minimalActiveUi = false
+            )
+
+            ADVANCED -> DifficultyAssists(
+                showNoteNames = false,
+                showFingerNumbers = false,
+                handCueLevel = HandCueLevel.NONE,
+                showSustainRibbons = false,
+                showLiveNoteHighlights = false,
+                showLiveFeedbackBadges = false,
+                showBeatGrid = false,
+                showBeatFlash = false,
+                showPlayingBeatCounter = false,
+                showExerciseProgressBar = false,
+                showLiveHeardNoteDuringPlay = false,
+                minimalActiveUi = true
+            )
+        }
 }
 
 enum class PianoHand(val shortLabel: String) {
