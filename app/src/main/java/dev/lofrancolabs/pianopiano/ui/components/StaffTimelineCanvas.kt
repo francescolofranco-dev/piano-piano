@@ -146,39 +146,26 @@ fun StaffTimelineCanvas(
     ) {
         val width = size.width
         val height = size.height
-        val isNarrow = width < 480.dp.toPx()
-        val playheadX = if (isNarrow) {
-            (width * 0.24f).coerceIn(82.dp.toPx(), 112.dp.toPx())
-        } else {
-            (width * 0.16f).coerceIn(88.dp.toPx(), 145.dp.toPx())
-        }
-        val pxPerBeat = max(64.dp.toPx(), width / 8.5f)
-
+        val timeSigW = max(timeSigTopLayout.size.width, timeSigBottomLayout.size.width).toFloat()
         val usesGrand = exercise.usesGrandStaff
         val showRightStaff = exercise.usesRightHand
         val showLeftStaff = exercise.usesLeftHand
+        val layout = computeStaffLayoutMetrics(
+            width = width,
+            height = height,
+            density = density,
+            usesGrand = usesGrand,
+            timeSigWidth = timeSigW
+        )
+        val isNarrow = layout.isNarrow
+        val playheadX = layout.playheadX
+        val pxPerBeat = max(64.dp.toPx(), width / 8.5f)
 
-        val stepSpacing: Float
-        val trebleTopY: Float
-        val trebleSpan: Float
-        val bassTopY: Float
-        val bassSpan: Float
-        if (usesGrand) {
-            stepSpacing = (height * 0.033f).coerceIn(5.2.dp.toPx(), 11.5.dp.toPx())
-            trebleSpan = stepSpacing * 8f
-            bassSpan = stepSpacing * 8f
-            val maxGap = (height - trebleSpan - bassSpan - 36.dp.toPx()).coerceAtLeast(stepSpacing * 4.5f)
-            val gap = maxOf(stepSpacing * 6.5f, height * 0.22f).coerceAtMost(maxGap)
-            val totalGrandH = trebleSpan + bassSpan + gap
-            trebleTopY = ((height - totalGrandH) / 2f).coerceAtLeast(18.dp.toPx())
-            bassTopY = trebleTopY + trebleSpan + gap
-        } else {
-            stepSpacing = (height * 0.055f).coerceIn(7.dp.toPx(), 13.dp.toPx())
-            trebleSpan = stepSpacing * 8f
-            bassSpan = stepSpacing * 8f
-            trebleTopY = (height - trebleSpan) / 2f
-            bassTopY = trebleTopY
-        }
+        val stepSpacing = layout.stepSpacing
+        val trebleTopY = layout.trebleTopY
+        val trebleSpan = layout.trebleSpan
+        val bassTopY = layout.bassTopY
+        val bassSpan = layout.bassSpan
         val staffMidY = (trebleTopY + trebleSpan + bassTopY) / 2f
 
         fun trebleStepToY(stepFromE4: Int): Float = trebleTopY + (8 - stepFromE4) * (trebleSpan / 8f)
@@ -365,8 +352,8 @@ fun StaffTimelineCanvas(
             )
         }
 
-        val clefLeft = if (usesGrand) 21.dp.toPx() else 14.dp.toPx()
-        var clefRightEdge = clefLeft + 26.dp.toPx()
+        val clefLeft = layout.clefLeft
+        var clefRightEdge = clefLeft
 
         // 5 Treble Clef Staff Lines & scalable vector G-clef
         if (showRightStaff) {
@@ -381,7 +368,7 @@ fun StaffTimelineCanvas(
             }
 
             val trebleStep = trebleSpan / 8f
-            val clefW = minOf(trebleStep * 3.1f, 30.dp.toPx())
+            val clefW = layout.trebleClefW
             val centerX = clefLeft + clefW * 0.48f
             val g4Y = trebleStepFloatToY(2f)
             val topTipY = trebleStepFloatToY(10.8f)
@@ -426,7 +413,7 @@ fun StaffTimelineCanvas(
                 centerX + clefW * 0.16f, g4Y + trebleStep * 0.1f
             )
 
-            val trebleStroke = (trebleStep * 0.25f).coerceIn(1.7.dp.toPx(), 2.6.dp.toPx())
+            val trebleStroke = (trebleStep * 0.26f).coerceIn(1.7.dp.toPx(), 2.8.dp.toPx())
             drawPath(
                 path = trebleClefPath,
                 color = trebleClefColor,
@@ -434,7 +421,7 @@ fun StaffTimelineCanvas(
             )
             drawCircle(
                 color = trebleClefColor,
-                radius = (trebleStep * 0.38f).coerceIn(2.0.dp.toPx(), 3.4.dp.toPx()),
+                radius = (trebleStep * 0.42f).coerceIn(2.2.dp.toPx(), 4.2.dp.toPx()),
                 center = Offset(centerX - clefW * 0.24f, botTipY - trebleStep * 0.5f)
             )
             clefRightEdge = max(clefRightEdge, centerX + clefW * 0.48f)
@@ -453,32 +440,32 @@ fun StaffTimelineCanvas(
             }
             val bassStep = bassSpan / 8f
             val f3Y = bassStepToY(6)
-            val arcRight = clefLeft + minOf(bassStep * 2.3f, 22.dp.toPx())
+            val arcRight = clefLeft + layout.bassArcWidth
             bassClefPath.reset()
-            bassClefPath.moveTo(clefLeft + bassStep * 0.4f, f3Y)
+            bassClefPath.moveTo(clefLeft + bassStep * 0.55f, f3Y - bassStep * 0.15f)
             bassClefPath.cubicTo(
-                clefLeft + bassStep * 0.4f, f3Y - bassStep * 2.1f,
-                arcRight, f3Y - bassStep * 2.1f,
-                arcRight, f3Y + bassStep * 0.3f
+                clefLeft + bassStep * 0.45f, f3Y - bassStep * 2.65f,
+                arcRight - bassStep * 0.05f, f3Y - bassStep * 2.65f,
+                arcRight, f3Y + bassStep * 0.10f
             )
             bassClefPath.cubicTo(
-                arcRight, f3Y + bassStep * 2.4f,
-                clefLeft + bassStep * 0.6f, f3Y + bassStep * 3.4f,
-                clefLeft + bassStep * 0.1f, f3Y + bassStep * 3.8f
+                arcRight + bassStep * 0.05f, f3Y + bassStep * 2.35f,
+                clefLeft + bassStep * 2.15f, f3Y + bassStep * 3.95f,
+                clefLeft + bassStep * 0.25f, f3Y + bassStep * 4.45f
             )
-            val bassStroke = (bassStep * 0.26f).coerceIn(1.8.dp.toPx(), 2.8.dp.toPx())
+            val bassStroke = (bassStep * 0.28f).coerceIn(1.8.dp.toPx(), 3.0.dp.toPx())
             drawCircle(
                 color = bassClefColor,
-                radius = (bassStep * 0.55f).coerceAtLeast(2.4.dp.toPx()),
-                center = Offset(clefLeft + bassStep * 0.55f, f3Y)
+                radius = bassStep * 0.68f,
+                center = Offset(clefLeft + bassStep * 0.75f, f3Y)
             )
             drawPath(
                 path = bassClefPath,
                 color = bassClefColor,
                 style = Stroke(width = bassStroke, cap = StrokeCap.Round)
             )
-            val dotX = arcRight + 3.5.dp.toPx()
-            val dotRadius = (bassStep * 0.28f).coerceAtLeast(1.8.dp.toPx())
+            val dotX = layout.bassDotX
+            val dotRadius = layout.bassDotRadius
             drawCircle(color = bassClefColor, radius = dotRadius, center = Offset(dotX, bassStepToY(7)))
             drawCircle(color = bassClefColor, radius = dotRadius, center = Offset(dotX, bassStepToY(5)))
             clefRightEdge = max(clefRightEdge, dotX + dotRadius)
@@ -568,9 +555,8 @@ fun StaffTimelineCanvas(
         }
 
         // Subtle classical time signature to the right of the clef when space permits
-        val timeSigW = max(timeSigTopLayout.size.width, timeSigBottomLayout.size.width).toFloat()
-        val timeSigX = clefRightEdge + 6.dp.toPx()
-        if (timeSigX + timeSigW + 6.dp.toPx() < playheadX) {
+        val timeSigX = clefRightEdge + 5.dp.toPx()
+        if (timeSigX + timeSigW + 5.dp.toPx() < playheadX) {
             if (showRightStaff) {
                 val topCenterY = trebleStepFloatToY(6f)
                 val botCenterY = trebleStepFloatToY(2f)
@@ -1114,4 +1100,83 @@ fun StaffTimelineCanvas(
             center = Offset(playheadX, 10.dp.toPx())
         )
     }
+}
+
+internal data class StaffLayoutMetrics(
+    val isNarrow: Boolean,
+    val stepSpacing: Float,
+    val trebleTopY: Float,
+    val trebleSpan: Float,
+    val bassTopY: Float,
+    val bassSpan: Float,
+    val clefLeft: Float,
+    val trebleClefW: Float,
+    val bassArcWidth: Float,
+    val bassDotX: Float,
+    val bassDotRadius: Float,
+    val clefRightEdge: Float,
+    val playheadX: Float
+)
+
+internal fun computeStaffLayoutMetrics(
+    width: Float,
+    height: Float,
+    density: Float,
+    usesGrand: Boolean,
+    timeSigWidth: Float
+): StaffLayoutMetrics {
+    val isNarrow = width < 480f * density
+    val stepSpacing = if (usesGrand) {
+        minOf(height * 0.033f, width * 0.024f).coerceIn(5.2f * density, 10.5f * density)
+    } else {
+        minOf(height * 0.055f, width * 0.026f).coerceIn(6.5f * density, 11.5f * density)
+    }
+    val trebleSpan = stepSpacing * 8f
+    val bassSpan = stepSpacing * 8f
+    val trebleTopY: Float
+    val bassTopY: Float
+    if (usesGrand) {
+        val maxGap = (height - trebleSpan - bassSpan - 36f * density).coerceAtLeast(stepSpacing * 4.5f)
+        val gap = maxOf(stepSpacing * 6.5f, height * 0.22f).coerceAtMost(minOf(maxGap, stepSpacing * 11f))
+        val totalGrandH = trebleSpan + bassSpan + gap
+        trebleTopY = ((height - totalGrandH) / 2f).coerceAtLeast(18f * density)
+        bassTopY = trebleTopY + trebleSpan + gap
+    } else {
+        trebleTopY = (height - trebleSpan) / 2f
+        bassTopY = trebleTopY
+    }
+
+    val clefLeft = if (usesGrand) 21f * density else 14f * density
+    val trebleClefW = stepSpacing * 5.6f
+    val bassArcWidth = stepSpacing * 3.75f
+    val bassDotX = clefLeft + bassArcWidth + stepSpacing * 0.95f
+    val bassDotRadius = stepSpacing * 0.36f
+    val clefRightEdge = clefLeft + maxOf(
+        trebleClefW * 0.96f,
+        bassArcWidth + stepSpacing * 0.95f + bassDotRadius
+    )
+
+    val basePlayheadX = if (isNarrow) {
+        (width * 0.25f).coerceIn(88f * density, 120f * density)
+    } else {
+        (width * 0.16f).coerceIn(92f * density, 145f * density)
+    }
+    val minPlayheadForClef = clefRightEdge + timeSigWidth + 14f * density
+    val playheadX = maxOf(basePlayheadX, minPlayheadForClef).coerceAtMost(width * 0.38f)
+
+    return StaffLayoutMetrics(
+        isNarrow = isNarrow,
+        stepSpacing = stepSpacing,
+        trebleTopY = trebleTopY,
+        trebleSpan = trebleSpan,
+        bassTopY = bassTopY,
+        bassSpan = bassSpan,
+        clefLeft = clefLeft,
+        trebleClefW = trebleClefW,
+        bassArcWidth = bassArcWidth,
+        bassDotX = bassDotX,
+        bassDotRadius = bassDotRadius,
+        clefRightEdge = clefRightEdge,
+        playheadX = playheadX
+    )
 }
