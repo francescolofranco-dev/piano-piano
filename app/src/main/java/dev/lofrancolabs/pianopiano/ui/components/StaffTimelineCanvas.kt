@@ -39,6 +39,7 @@ import dev.lofrancolabs.pianopiano.model.Exercise
 import dev.lofrancolabs.pianopiano.model.HandCueLevel
 import dev.lofrancolabs.pianopiano.model.MidiUtils
 import dev.lofrancolabs.pianopiano.model.NoteEvaluation
+import dev.lofrancolabs.pianopiano.model.NoteEvent
 import dev.lofrancolabs.pianopiano.model.NoteNamingSystem
 import dev.lofrancolabs.pianopiano.model.PianoHand
 import dev.lofrancolabs.pianopiano.model.PitchVerdict
@@ -47,6 +48,7 @@ import dev.lofrancolabs.pianopiano.model.TimingVerdict
 import dev.lofrancolabs.pianopiano.ui.theme.PianoColors
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -124,9 +126,20 @@ fun StaffTimelineCanvas(
     val evalByEventIndex = remember(evaluations) {
         evaluations.associateBy { it.noteEventIndex }
     }
+    val beamGroups = remember(exercise.id, exercise.notes, exercise.usesLeftHand) {
+        computeBeamGroups(exercise.notes, exercise.usesLeftHand)
+    }
+    val beamMemberByEventIndex = remember(beamGroups) {
+        buildMap<Int, BeamGroup> {
+            beamGroups.forEach { group ->
+                group.eventIndices.forEach { idx -> put(idx, group) }
+            }
+        }
+    }
     val bassClefPath = remember { Path() }
     val trebleClefPath = remember { Path() }
     val bracePath = remember { Path() }
+    val beamPath = remember { Path() }
     val flagPath = remember { Path() }
     val restPath = remember { Path() }
 
@@ -598,6 +611,114 @@ fun StaffTimelineCanvas(
         val noteRy = (stepSpacing * 0.94f).coerceIn(4.8.dp.toPx(), 11.5.dp.toPx())
         val defaultNoteRx = noteRy * 1.32f
         val ribbonH = (stepSpacing * 0.88f).coerceIn(6.dp.toPx(), 12.dp.toPx())
+        val stemStroke = (stepSpacing * 0.22f).coerceIn(1.5.dp.toPx(), 2.3.dp.toPx())
+        val stemLength = (stepSpacing * (if (usesGrand) 5.6f else 6.6f)).coerceIn(22.dp.toPx(), 48.dp.toPx())
+        val beamThickness = (stepSpacing * 0.52f).coerceIn(3.6.dp.toPx(), 6.5.dp.toPx())
+
+        fun resolveNoteheadColor(
+            eval: NoteEvaluation?,
+            isCurrentPreviewNote: Boolean,
+            handColor: Color
+        ): Color = when {
+            assists.showLiveNoteHighlights && eval?.timingVerdict == TimingVerdict.MISSED ->
+                PianoColors.Coral.copy(alpha = 0.65f)
+            assists.showLiveNoteHighlights && eval?.pitchVerdict == PitchVerdict.WRONG_KEY ->
+                PianoColors.Coral
+            assists.showLiveNoteHighlights && eval?.timingVerdict == TimingVerdict.PERFECT ->
+                PianoColors.Emerald
+            assists.showLiveNoteHighlights &&
+                (eval?.timingVerdict == TimingVerdict.TOO_SOON ||
+                    eval?.timingVerdict == TimingVerdict.TOO_LATE) ->
+                PianoColors.Amber
+            isCurrentPreviewNote ->
+                if (assists.handCueLevel == HandCueLevel.NONE) PianoColors.WarmGold else handColor
+            assists.handCueLevel == HandCueLevel.FULL -> handColor
+            else -> PianoColors.TextPrimary
+        }
+
+        // Compute beamed eighth-note stem tips & render beams before individual notes
+        val beamTipYByEventIndex = HashMap<Int, Float>()
+        beamGroups.forEach { group ->
+            val firstNote = exercise.notes[group.eventIndices.first()]
+            val lastNote = exercise.notes[group.eventIndices.last()]
+            val groupStartX = beatToX(firstNote.startBeat)
+            val groupEndX = beatToX(lastNote.startBeat) + lastNote.durationBeats * pxPerBeat
+            if (groupEndX < -120f || groupStartX > width + 120f) return@forEach
+
+            val stemXs = ArrayList<Float>(group.eventIndices.size)
+            val noteYs = ArrayList<Float>(group.eventIndices.size)
+            val colors = ArrayList<Color>(group.eventIndices.size)
+
+            group.eventIndices.forEach { idx ->
+                val n = exercise.notes[idx]
+                val midi = n.midiNote ?: return@forEach
+                val xStart = beatToX(n.startBeat)
+                val stemX = if (group.stemUp) xStart + defaultNoteRx * 0.88f else xStart - defaultNoteRx * 0.88f
+                val noteY = handMidiToY(n.hand, midi)
+                val eval = evalByEventIndex[idx]
+                val handColor = if (n.hand == PianoHand.LEFT) PianoColors.LeftHandPurple else PianoColors.TargetBlue
+                val isPreview = phase == SessionPhase.PREVIEWING &&
+                    smoothBeat >= n.startBeat &&
+                    smoothBeat < (n.startBeat + n.durationBeats)
+                stemXs.add(stemX)
+                noteYs.add(noteY)
+                colors.add(resolveNoteheadColor(eval, isPreview, handColor))
+            }
+
+            if (stemXs.size < 2) return@forEach
+            val geometry = computeBeamGeometry(
+                stemXs = stemXs,
+                noteYs = noteYs,
+                stemUp = group.stemUp,
+                stemLength = stemLength,
+                stepSpacing = stepSpacing,
+                minY = 6.dp.toPx(),
+                maxY = height - 6.dp.toPx()
+            )
+            group.eventIndices.forEachIndexed { i, idx ->
+                beamTipYByEventIndex[idx] = geometry.stemTipYs[i]
+            }
+
+            val halfStem = stemStroke / 2f
+            val inwardOffset = if (group.stemUp) beamThickness else -beamThickness
+            val firstStemX = stemXs.first()
+            val lastStemX = stemXs.last()
+            val totalDx = lastStemX - firstStemX
+
+            fun beamYAt(x: Float): Float {
+                if (totalDx <= 0.001f) return geometry.firstTipY
+                val t = (x - firstStemX) / totalDx
+                return geometry.firstTipY + (geometry.lastTipY - geometry.firstTipY) * t
+            }
+
+            if (colors.all { it == colors.first() }) {
+                val leftX = firstStemX - halfStem
+                val rightX = lastStemX + halfStem
+                val leftY = beamYAt(leftX)
+                val rightY = beamYAt(rightX)
+                beamPath.reset()
+                beamPath.moveTo(leftX, leftY)
+                beamPath.lineTo(rightX, rightY)
+                beamPath.lineTo(rightX, rightY + inwardOffset)
+                beamPath.lineTo(leftX, leftY + inwardOffset)
+                beamPath.close()
+                drawPath(path = beamPath, color = colors.first())
+            } else {
+                for (i in stemXs.indices) {
+                    val segLeftX = if (i == 0) firstStemX - halfStem else (stemXs[i - 1] + stemXs[i]) / 2f
+                    val segRightX = if (i == stemXs.lastIndex) lastStemX + halfStem else (stemXs[i] + stemXs[i + 1]) / 2f
+                    val segLeftY = beamYAt(segLeftX)
+                    val segRightY = beamYAt(segRightX)
+                    beamPath.reset()
+                    beamPath.moveTo(segLeftX, segLeftY)
+                    beamPath.lineTo(segRightX, segRightY)
+                    beamPath.lineTo(segRightX, segRightY + inwardOffset)
+                    beamPath.lineTo(segLeftX, segLeftY + inwardOffset)
+                    beamPath.close()
+                    drawPath(path = beamPath, color = colors[i])
+                }
+            }
+        }
 
         // Draw subtle vertical connectors between simultaneous LH & RH notes
         if (usesGrand) {
@@ -847,31 +968,16 @@ fun StaffTimelineCanvas(
             }
 
             // Notehead color from live evaluation, preview, or hand cue
-            val noteheadColor = when {
-                assists.showLiveNoteHighlights && eval?.timingVerdict == TimingVerdict.MISSED ->
-                    PianoColors.Coral.copy(alpha = 0.65f)
-                assists.showLiveNoteHighlights && eval?.pitchVerdict == PitchVerdict.WRONG_KEY ->
-                    PianoColors.Coral
-                assists.showLiveNoteHighlights && eval?.timingVerdict == TimingVerdict.PERFECT ->
-                    PianoColors.Emerald
-                assists.showLiveNoteHighlights &&
-                    (eval?.timingVerdict == TimingVerdict.TOO_SOON ||
-                        eval?.timingVerdict == TimingVerdict.TOO_LATE) ->
-                    PianoColors.Amber
-                isCurrentPreviewNote ->
-                    if (assists.handCueLevel == HandCueLevel.NONE) PianoColors.WarmGold else handColor
-                assists.handCueLevel == HandCueLevel.FULL -> handColor
-                else -> PianoColors.TextPrimary
-            }
+            val noteheadColor = resolveNoteheadColor(eval, isCurrentPreviewNote, handColor)
 
-            // Classical stem direction (below middle line -> up; on/above middle line -> down)
-            val stemUp = step < 4
-            val stemStroke = (stepSpacing * 0.22f).coerceIn(1.5.dp.toPx(), 2.3.dp.toPx())
-            val stemLength = (stepSpacing * (if (usesGrand) 5.6f else 6.6f)).coerceIn(22.dp.toPx(), 48.dp.toPx())
+            // Classical stem direction (beamed group overrides individual note direction)
+            val beamGroup = beamMemberByEventIndex[eventIdx]
+            val stemUp = beamGroup?.stemUp ?: (step < 4)
             val stemX = if (stemUp) xStart + noteRx * 0.88f else xStart - noteRx * 0.88f
             val stemStartY = if (stemUp) noteY - noteRy * 0.15f else noteY + noteRy * 0.15f
-            val stemTipY = (if (stemUp) noteY - stemLength else noteY + stemLength)
-                .coerceIn(6.dp.toPx(), height - 6.dp.toPx())
+            val stemTipY = beamTipYByEventIndex[eventIdx]
+                ?: (if (stemUp) noteY - stemLength else noteY + stemLength)
+                    .coerceIn(6.dp.toPx(), height - 6.dp.toPx())
 
             if (hasStem) {
                 drawLine(
@@ -879,11 +985,11 @@ fun StaffTimelineCanvas(
                     start = Offset(stemX, stemStartY),
                     end = Offset(stemX, stemTipY),
                     strokeWidth = stemStroke,
-                    cap = StrokeCap.Round
+                    cap = if (beamGroup != null) StrokeCap.Butt else StrokeCap.Round
                 )
 
-                // Classical eighth-note flag extending right from stem tip
-                if (hasFlag) {
+                // Classical eighth-note flag extending right from stem tip (omitted when beamed)
+                if (hasFlag && beamGroup == null) {
                     val flagW = noteRx * 1.1f
                     val flagH = stemLength * 0.45f
                     flagPath.reset()
@@ -1178,5 +1284,164 @@ internal fun computeStaffLayoutMetrics(
         bassDotRadius = bassDotRadius,
         clefRightEdge = clefRightEdge,
         playheadX = playheadX
+    )
+}
+
+internal data class BeamGroup(
+    val eventIndices: List<Int>,
+    val hand: PianoHand,
+    val stemUp: Boolean
+)
+
+internal data class BeamGeometry(
+    val firstTipY: Float,
+    val lastTipY: Float,
+    val stemTipYs: List<Float>
+)
+
+internal fun computeBeamGroups(
+    notes: List<NoteEvent>,
+    showLeftStaff: Boolean
+): List<BeamGroup> {
+    val groups = mutableListOf<BeamGroup>()
+
+    for (hand in PianoHand.entries) {
+        val handNotes = notes.withIndex()
+            .filter { it.value.hand == hand }
+            .sortedBy { it.value.startBeat }
+
+        val currentRun = mutableListOf<IndexedValue<NoteEvent>>()
+        var currentBeatIndex = Int.MIN_VALUE
+
+        fun flushRun() {
+            if (currentRun.size >= 2) {
+                val steps = currentRun.map { indexed ->
+                    val midi = indexed.value.midiNote!!
+                    if (hand == PianoHand.LEFT && showLeftStaff) {
+                        MidiUtils.bassStaffStepFromG2(midi)
+                    } else {
+                        MidiUtils.trebleStaffStepFromE4(midi)
+                    }
+                }
+                groups.add(
+                    BeamGroup(
+                        eventIndices = currentRun.map { it.index },
+                        hand = hand,
+                        stemUp = resolveBeamStemUp(steps)
+                    )
+                )
+            }
+            currentRun.clear()
+            currentBeatIndex = Int.MIN_VALUE
+        }
+
+        for (indexed in handNotes) {
+            val note = indexed.value
+            val isEighthNote = !note.isRest && note.durationBeats <= 0.6f
+            if (!isEighthNote) {
+                flushRun()
+                continue
+            }
+
+            val beatIndex = floor(note.startBeat + 0.001f).toInt()
+            if (currentRun.isEmpty()) {
+                currentRun.add(indexed)
+                currentBeatIndex = beatIndex
+            } else {
+                val prev = currentRun.last().value
+                val isSameBeat = beatIndex == currentBeatIndex
+                val isConsecutive = abs((prev.startBeat + prev.durationBeats) - note.startBeat) < 0.02f &&
+                    note.startBeat > prev.startBeat + 0.01f
+                if (isSameBeat && isConsecutive) {
+                    currentRun.add(indexed)
+                } else {
+                    flushRun()
+                    currentRun.add(indexed)
+                    currentBeatIndex = beatIndex
+                }
+            }
+        }
+        flushRun()
+    }
+
+    return groups
+}
+
+internal fun resolveBeamStemUp(steps: List<Int>): Boolean {
+    if (steps.isEmpty()) return true
+    val maxDist = steps.maxOf { abs(it - 4) }
+    if (maxDist == 0) return false
+    val hasBelow = steps.any { it < 4 && (4 - it) == maxDist }
+    val hasAbove = steps.any { it > 4 && (it - 4) == maxDist }
+    if (hasBelow && !hasAbove) return true
+    if (hasAbove && !hasBelow) return false
+    return steps.average() < 4.0
+}
+
+internal fun computeBeamGeometry(
+    stemXs: List<Float>,
+    noteYs: List<Float>,
+    stemUp: Boolean,
+    stemLength: Float,
+    stepSpacing: Float,
+    minY: Float,
+    maxY: Float
+): BeamGeometry {
+    require(stemXs.size == noteYs.size && stemXs.isNotEmpty())
+    val firstX = stemXs.first()
+    val lastX = stemXs.last()
+    val dx = lastX - firstX
+
+    val rawDeltaY = if (noteYs.size == 2) {
+        noteYs.last() - noteYs.first()
+    } else {
+        val endDelta = noteYs.last() - noteYs.first()
+        val reversesDirection = (1 until noteYs.lastIndex).any { i ->
+            val d1 = noteYs[i] - noteYs[0]
+            val d2 = noteYs.last() - noteYs[i]
+            (endDelta >= 0f && (d1 < -0.5f || d2 < -0.5f)) ||
+                (endDelta <= 0f && (d1 > 0.5f || d2 > 0.5f))
+        }
+        if (reversesDirection) 0f else endDelta
+    }
+
+    val maxDelta = minOf(stepSpacing * 1.5f, max(0f, dx) * 0.28f)
+    val beamDeltaY = rawDeltaY.coerceIn(-maxDelta, maxDelta)
+    val slope = if (dx > 0.001f) beamDeltaY / dx else 0f
+
+    var firstTipY = if (stemUp) {
+        stemXs.indices.minOf { i -> noteYs[i] - stemLength - slope * (stemXs[i] - firstX) }
+    } else {
+        stemXs.indices.maxOf { i -> noteYs[i] + stemLength - slope * (stemXs[i] - firstX) }
+    }
+    var lastTipY = firstTipY + slope * dx
+
+    val minTip = minOf(firstTipY, lastTipY)
+    val maxTip = maxOf(firstTipY, lastTipY)
+    if (minTip < minY) {
+        val shift = minY - minTip
+        firstTipY += shift
+        lastTipY += shift
+    } else if (maxTip > maxY) {
+        val shift = maxTip - maxY
+        firstTipY -= shift
+        lastTipY -= shift
+    }
+    firstTipY = firstTipY.coerceIn(minY, maxY)
+    lastTipY = lastTipY.coerceIn(minY, maxY)
+
+    val stemTipYs = stemXs.map { x ->
+        if (dx > 0.001f) {
+            val t = (x - firstX) / dx
+            firstTipY + (lastTipY - firstTipY) * t
+        } else {
+            firstTipY
+        }
+    }
+
+    return BeamGeometry(
+        firstTipY = firstTipY,
+        lastTipY = lastTipY,
+        stemTipYs = stemTipYs
     )
 }
