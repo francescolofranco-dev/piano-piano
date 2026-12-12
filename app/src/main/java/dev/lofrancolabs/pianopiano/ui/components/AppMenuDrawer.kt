@@ -227,6 +227,13 @@ fun AppMenuDrawer(
                     onClick = { onSelectNoteNaming(NoteNamingSystem.SOLFEGE) },
                     modifier = Modifier.weight(1f)
                 )
+                NoteNamingChip(
+                    selected = uiState.noteNaming == NoteNamingSystem.DUAL,
+                    title = "C / Do",
+                    subtitle = "Both",
+                    onClick = { onSelectNoteNaming(NoteNamingSystem.DUAL) },
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             // Tempo
@@ -443,7 +450,7 @@ private fun difficultySubtitle(
     handMode: HandMode,
     naming: NoteNamingSystem
 ): String {
-    val eng = naming == NoteNamingSystem.ENGLISH
+    val eng = naming != NoteNamingSystem.SOLFEGE
     val range = when (handMode) {
         HandMode.RIGHT_HAND -> when (diff) {
             BeginnerDifficulty.BEGINNER -> if (eng) "C4–E4" else "Do4–Mi4"

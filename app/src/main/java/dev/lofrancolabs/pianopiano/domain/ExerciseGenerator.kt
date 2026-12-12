@@ -79,6 +79,9 @@ object ExerciseGenerator {
         listOf(1f, 1f, 1f, 1f),
         listOf(1f, 1f, 2f),
         listOf(2f, 1f, 1f),
+        listOf(1f, 1f, 0.5f, 0.5f, 1f),
+        listOf(1f, 0.5f, 0.5f, 1f, 1f),
+        listOf(1f, 0.5f, 0.5f, 2f),
         listOf(1f, -1f, 1f, 1f),
         listOf(2f, -1f, 1f)
     )
@@ -91,6 +94,8 @@ object ExerciseGenerator {
         listOf(1f, 1f, 1f, 1f),
         listOf(1.5f, 0.5f, 1f, 1f),
         listOf(1f, 0.5f, 0.5f, 2f),
+        listOf(0.5f, 0.5f, 1f, 0.5f, 0.5f, 1f),
+        listOf(1f, 0.5f, 0.5f, 0.5f, 0.5f, 1f),
         listOf(1f, 1f, 1.5f, 0.5f),
         listOf(1f, -1f, 1f, 1f),
         listOf(2f, 1f, 1f)

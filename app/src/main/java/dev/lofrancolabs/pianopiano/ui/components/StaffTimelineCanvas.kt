@@ -100,10 +100,44 @@ fun StaffTimelineCanvas(
     }
 
     val noteLabelStyle = remember {
-        TextStyle(color = PianoColors.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        TextStyle(
+            color = PianoColors.TextPrimary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Serif
+        )
+    }
+    val dualEnglishLabelStyle = remember {
+        TextStyle(
+            color = PianoColors.Coral,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Serif
+        )
     }
     val fingerLabelStyle = remember {
-        TextStyle(color = PianoColors.WarmGold, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold)
+        TextStyle(
+            color = PianoColors.WarmGold.copy(alpha = 0.92f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Serif
+        )
+    }
+    val measureNumStyle = remember {
+        TextStyle(
+            color = PianoColors.TextMuted.copy(alpha = 0.72f),
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = FontFamily.Serif
+        )
+    }
+    val tempoStyle = remember {
+        TextStyle(
+            color = PianoColors.TextMuted.copy(alpha = 0.88f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Serif
+        )
     }
     val handTagStyle = remember {
         TextStyle(color = PianoColors.TextPrimary, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
@@ -125,6 +159,18 @@ fun StaffTimelineCanvas(
 
     val evalByEventIndex = remember(evaluations) {
         evaluations.associateBy { it.noteEventIndex }
+    }
+    val displayedFingerIndices = remember(
+        exercise.id,
+        exercise.notes,
+        exercise.beatsPerBar,
+        assists.sparseFingerNumbers
+    ) {
+        computeDisplayedFingerIndices(
+            notes = exercise.notes,
+            beatsPerBar = exercise.beatsPerBar,
+            sparse = assists.sparseFingerNumbers
+        )
     }
     val beamGroups = remember(exercise.id, exercise.notes, exercise.usesLeftHand) {
         computeBeamGroups(exercise.notes, exercise.usesLeftHand)
@@ -282,19 +328,45 @@ fun StaffTimelineCanvas(
             )
         }
 
-        // Measure barlines and beat grid ticks
+        // Measure barlines, final double barline, measure numbers, and beat grid ticks
         val totalBeatsInt = ceil(exercise.totalBeats.toDouble()).toInt().coerceAtLeast(4)
         for (b in 0..totalBeatsInt) {
             val x = beatToX(b.toFloat())
             if (x < -40f || x > width + 40f) continue
             val isBarline = (b % exercise.beatsPerBar) == 0
             if (isBarline) {
-                drawLine(
-                    color = PianoColors.Border.copy(alpha = 0.9f),
-                    start = Offset(x, overallStaffTop - stepSpacing * 0.4f),
-                    end = Offset(x, overallStaffBottom + stepSpacing * 0.4f),
-                    strokeWidth = 1.5.dp.toPx()
-                )
+                if (b == totalBeatsInt) {
+                    val finalBarColor = PianoColors.TextPrimary.copy(alpha = 0.82f)
+                    drawLine(
+                        color = finalBarColor,
+                        start = Offset(x - 4.5.dp.toPx(), overallStaffTop),
+                        end = Offset(x - 4.5.dp.toPx(), overallStaffBottom),
+                        strokeWidth = 1.2.dp.toPx()
+                    )
+                    drawLine(
+                        color = finalBarColor,
+                        start = Offset(x, overallStaffTop),
+                        end = Offset(x, overallStaffBottom),
+                        strokeWidth = 3.8.dp.toPx()
+                    )
+                } else {
+                    drawLine(
+                        color = PianoColors.Border.copy(alpha = 0.9f),
+                        start = Offset(x, overallStaffTop - stepSpacing * 0.4f),
+                        end = Offset(x, overallStaffBottom + stepSpacing * 0.4f),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+                    if (b > 0 && x > layout.clefRightEdge + 4.dp.toPx()) {
+                        val measureNum = (b / exercise.beatsPerBar) + 1
+                        val measureLayout = textMeasurer.measure(measureNum.toString(), measureNumStyle)
+                        val measureY = (overallStaffTop - measureLayout.size.height - 3.dp.toPx())
+                            .coerceAtLeast(2.dp.toPx())
+                        drawText(
+                            textLayoutResult = measureLayout,
+                            topLeft = Offset(x + 2.dp.toPx(), measureY)
+                        )
+                    }
+                }
             } else if (assists.showBeatGrid) {
                 if (showRightStaff) {
                     drawLine(
@@ -485,6 +557,7 @@ fun StaffTimelineCanvas(
         }
 
         // Hand Zone Pill Tags (RH / LH)
+        var rhTagRightEdge = clefLeft
         if (assists.handCueLevel != HandCueLevel.NONE) {
             val tagX = clefLeft
             if (showRightStaff) {
@@ -505,6 +578,7 @@ fun StaffTimelineCanvas(
                 val padY = 2.dp.toPx()
                 val tagW = tagMeasured.size.width + padX * 2f
                 val tagH = tagMeasured.size.height + padY * 2f
+                rhTagRightEdge = tagX + tagW
                 val tagY = (trebleTopY - tagH - 4.dp.toPx()).coerceAtLeast(4.dp.toPx())
                 drawRoundRect(
                     color = PianoColors.TargetBlue.copy(alpha = 0.16f),
@@ -563,6 +637,47 @@ fun StaffTimelineCanvas(
                 drawText(
                     textLayoutResult = tagMeasured,
                     topLeft = Offset(tagX + padX, tagY + padY)
+                )
+            }
+        }
+
+        // Classical tempo marking (♩ = <bpm>) above the start of the staff
+        if (overallStaffTop >= 18.dp.toPx()) {
+            val tempoTextLayout = textMeasurer.measure("= $bpm", tempoStyle)
+            val iconRx = 3.2.dp.toPx()
+            val iconRy = 2.3.dp.toPx()
+            val iconStemH = 9.dp.toPx()
+            val iconGap = 4.dp.toPx()
+            val totalTempoW = iconRx * 2f + iconGap + tempoTextLayout.size.width
+            val tempoX = if (assists.handCueLevel != HandCueLevel.NONE && showRightStaff) {
+                rhTagRightEdge + 8.dp.toPx()
+            } else {
+                clefLeft
+            }
+            if (tempoX + totalTempoW < width - 8.dp.toPx()) {
+                val tempoY = (overallStaffTop - tempoTextLayout.size.height - 4.dp.toPx())
+                    .coerceAtLeast(3.dp.toPx())
+                val tempoColor = PianoColors.TextMuted.copy(alpha = 0.88f)
+                val headCenterX = tempoX + iconRx
+                val headCenterY = tempoY + tempoTextLayout.size.height * 0.65f
+                rotate(degrees = -20f, pivot = Offset(headCenterX, headCenterY)) {
+                    drawOval(
+                        color = tempoColor,
+                        topLeft = Offset(headCenterX - iconRx, headCenterY - iconRy),
+                        size = Size(iconRx * 2f, iconRy * 2f)
+                    )
+                }
+                val iconStemX = headCenterX + iconRx * 0.88f
+                drawLine(
+                    color = tempoColor,
+                    start = Offset(iconStemX, headCenterY),
+                    end = Offset(iconStemX, headCenterY - iconStemH),
+                    strokeWidth = 1.2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawText(
+                    textLayoutResult = tempoTextLayout,
+                    topLeft = Offset(tempoX + iconRx * 2f + iconGap, tempoY)
                 )
             }
         }
@@ -1083,64 +1198,76 @@ fun StaffTimelineCanvas(
                 return rawY.coerceIn(minY, maxY)
             }
 
-            // Smart pitch label placement on opposite side of the stem
+            // Sheet-music-style note names aligned cleanly below the staff
             if (assists.showNoteNames) {
-                val noteNameLayout = textMeasurer.measure(
-                    MidiUtils.midiToName(midi, noteNaming),
-                    noteLabelStyle
-                )
-                val rawLabelY = if (stemUp || isWhole) {
-                    noteY + noteRy + 3.dp.toPx()
+                val staffBottom = if (note.hand == PianoHand.LEFT && showLeftStaff) {
+                    bassTopY + bassSpan
                 } else {
-                    noteY - noteRy - noteNameLayout.size.height - 3.dp.toPx()
+                    trebleTopY + trebleSpan
                 }
-                val labelY = clampToHandTerritory(rawLabelY, noteNameLayout.size.height.toFloat())
-                drawText(
-                    textLayoutResult = noteNameLayout,
-                    topLeft = Offset(xStart - noteNameLayout.size.width / 2f, labelY)
+                val lowestVisualY = maxOf(
+                    noteY + noteRy,
+                    if (hasStem && !stemUp) stemTipY else noteY + noteRy
                 )
+                val baseLabelY = maxOf(staffBottom + stepSpacing * 1.15f, lowestVisualY + 3.dp.toPx())
+                if (noteNaming == NoteNamingSystem.DUAL) {
+                    val engLayout = textMeasurer.measure(
+                        MidiUtils.midiToName(midi, NoteNamingSystem.ENGLISH, includeOctave = false),
+                        dualEnglishLabelStyle
+                    )
+                    val solLayout = textMeasurer.measure(
+                        MidiUtils.midiToName(midi, NoteNamingSystem.SOLFEGE, includeOctave = false),
+                        noteLabelStyle
+                    )
+                    val lineGap = 1.dp.toPx()
+                    val totalH = engLayout.size.height + lineGap + solLayout.size.height
+                    val labelY = clampToHandTerritory(baseLabelY, totalH)
+                    drawText(
+                        textLayoutResult = engLayout,
+                        topLeft = Offset(xStart - engLayout.size.width / 2f, labelY)
+                    )
+                    drawText(
+                        textLayoutResult = solLayout,
+                        topLeft = Offset(
+                            xStart - solLayout.size.width / 2f,
+                            labelY + engLayout.size.height + lineGap
+                        )
+                    )
+                } else {
+                    val noteNameLayout = textMeasurer.measure(
+                        MidiUtils.midiToName(midi, noteNaming),
+                        noteLabelStyle
+                    )
+                    val labelY = clampToHandTerritory(baseLabelY, noteNameLayout.size.height.toFloat())
+                    drawText(
+                        textLayoutResult = noteNameLayout,
+                        topLeft = Offset(xStart - noteNameLayout.size.width / 2f, labelY)
+                    )
+                }
             }
 
-            // Finger number hint pill (1-5)
+            // Plain serif finger number (1-5) cleanly above the staff
             val finger = note.fingerHint
-            if (assists.showFingerNumbers && finger != null) {
+            if (assists.showFingerNumbers && finger != null && eventIdx in displayedFingerIndices) {
                 val fingerLayout = textMeasurer.measure(finger.toString(), fingerLabelStyle)
-                val pillSize = maxOf(fingerLayout.size.width, fingerLayout.size.height) + 6.dp.toPx()
-                val rawFingerY = if (assists.showNoteNames) {
-                    // Place on opposite side from the note name so labels never collide
-                    when {
-                        isWhole -> noteY - noteRy - pillSize - 3.dp.toPx()
-                        stemUp -> stemTipY - pillSize - 3.dp.toPx()
-                        else -> stemTipY + 3.dp.toPx()
-                    }
+                val fingerH = fingerLayout.size.height.toFloat()
+                val staffTop = if (note.hand == PianoHand.LEFT && showLeftStaff) {
+                    bassTopY
                 } else {
-                    if (stemUp || isWhole) {
-                        noteY + noteRy + 3.dp.toPx()
-                    } else {
-                        noteY - noteRy - pillSize - 3.dp.toPx()
-                    }
+                    trebleTopY
                 }
-                val fingerY = clampToHandTerritory(rawFingerY, pillSize)
-                val fingerLeft = xStart - pillSize / 2f
-                drawRoundRect(
-                    color = PianoColors.SurfaceElevated.copy(alpha = 0.92f),
-                    topLeft = Offset(fingerLeft, fingerY),
-                    size = Size(pillSize, pillSize),
-                    cornerRadius = CornerRadius(pillSize / 2f)
+                val highestVisualY = minOf(
+                    noteY - noteRy,
+                    if (hasStem && stemUp) stemTipY else noteY - noteRy
                 )
-                drawRoundRect(
-                    color = PianoColors.WarmGold.copy(alpha = 0.65f),
-                    topLeft = Offset(fingerLeft, fingerY),
-                    size = Size(pillSize, pillSize),
-                    cornerRadius = CornerRadius(pillSize / 2f),
-                    style = Stroke(width = 0.9.dp.toPx())
+                val rawFingerY = minOf(
+                    staffTop - stepSpacing * 1.1f - fingerH,
+                    highestVisualY - fingerH - 3.dp.toPx()
                 )
+                val fingerY = clampToHandTerritory(rawFingerY, fingerH)
                 drawText(
                     textLayoutResult = fingerLayout,
-                    topLeft = Offset(
-                        fingerLeft + (pillSize - fingerLayout.size.width) / 2f,
-                        fingerY + (pillSize - fingerLayout.size.height) / 2f
-                    )
+                    topLeft = Offset(xStart - fingerLayout.size.width / 2f, fingerY)
                 )
             }
 
@@ -1444,4 +1571,44 @@ internal fun computeBeamGeometry(
         lastTipY = lastTipY,
         stemTipYs = stemTipYs
     )
+}
+
+internal fun computeDisplayedFingerIndices(
+    notes: List<NoteEvent>,
+    beatsPerBar: Int,
+    sparse: Boolean
+): Set<Int> {
+    if (!sparse) {
+        return buildSet {
+            notes.forEachIndexed { index, note ->
+                if (!note.isRest && note.fingerHint != null) {
+                    add(index)
+                }
+            }
+        }
+    }
+
+    val displayed = HashSet<Int>()
+    for (hand in PianoHand.entries) {
+        val handNotes = notes.withIndex()
+            .filter { it.value.hand == hand && !it.value.isRest && it.value.fingerHint != null }
+            .sortedBy { it.value.startBeat }
+
+        val seenMidiToFinger = mutableMapOf<Int, Int>()
+        var lastFinger: Int? = null
+        for (indexed in handNotes) {
+            val note = indexed.value
+            val midi = note.midiNote ?: continue
+            val finger = note.fingerHint ?: continue
+            val inFirstBar = note.startBeat < beatsPerBar - 0.001f
+            val isNewPitch = seenMidiToFinger[midi] == null
+            val isPositionShift = seenMidiToFinger[midi] != finger
+            if ((inFirstBar && finger != lastFinger) || isNewPitch || isPositionShift) {
+                displayed.add(indexed.index)
+            }
+            seenMidiToFinger[midi] = finger
+            lastFinger = finger
+        }
+    }
+    return displayed
 }

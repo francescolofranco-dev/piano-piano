@@ -131,4 +131,29 @@ class StaffBeamingTest {
         assertTrue(nearTopGeom.firstTipY >= minY - 0.01f)
         assertTrue(nearTopGeom.lastTipY >= minY - 0.01f)
     }
+
+    @Test
+    fun computeDisplayedFingerIndicesSupportsFullAndSparseModes() {
+        val notes = listOf(
+            // Bar 1 (beats 0..3): C(5), E(3), G(1), G(1)
+            NoteEvent(midiNote = 48, startBeat = 0.0f, durationBeats = 1.0f, fingerHint = 5, hand = PianoHand.LEFT),
+            NoteEvent(midiNote = 52, startBeat = 1.0f, durationBeats = 1.0f, fingerHint = 3, hand = PianoHand.LEFT),
+            NoteEvent(midiNote = 55, startBeat = 2.0f, durationBeats = 0.5f, fingerHint = 1, hand = PianoHand.LEFT),
+            NoteEvent(midiNote = 55, startBeat = 2.5f, durationBeats = 0.5f, fingerHint = 1, hand = PianoHand.LEFT),
+            NoteEvent(midiNote = null, startBeat = 3.0f, durationBeats = 1.0f, hand = PianoHand.LEFT),
+            // Bar 2 (beats 4..7): F(2 - new pitch), E(3 - already seen), C(4 - position shift from 5 to 4)
+            NoteEvent(midiNote = 53, startBeat = 4.0f, durationBeats = 1.0f, fingerHint = 2, hand = PianoHand.LEFT),
+            NoteEvent(midiNote = 52, startBeat = 5.0f, durationBeats = 1.0f, fingerHint = 3, hand = PianoHand.LEFT),
+            NoteEvent(midiNote = 48, startBeat = 6.0f, durationBeats = 2.0f, fingerHint = 4, hand = PianoHand.LEFT),
+            // Bar 2 RH simultaneous C4(1) - independent hand tracking
+            NoteEvent(midiNote = 60, startBeat = 4.0f, durationBeats = 1.0f, fingerHint = 1, hand = PianoHand.RIGHT)
+        )
+
+        val full = computeDisplayedFingerIndices(notes, beatsPerBar = 4, sparse = false)
+        assertEquals(setOf(0, 1, 2, 3, 5, 6, 7, 8), full)
+
+        val sparse = computeDisplayedFingerIndices(notes, beatsPerBar = 4, sparse = true)
+        // Index 3 (repeated G in bar 1) and index 6 (already-seen E(3) in bar 2) are omitted
+        assertEquals(setOf(0, 1, 2, 5, 7, 8), sparse)
+    }
 }

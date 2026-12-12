@@ -6,7 +6,8 @@ import kotlin.math.roundToInt
 
 enum class NoteNamingSystem(val displayName: String, val example: String) {
     ENGLISH("English (C, D, E)", "C4, F#4, G4"),
-    SOLFEGE("Italian / Spanish (Do, Re, Mi)", "Do4, Fa#4, Sol4")
+    SOLFEGE("Italian / Spanish (Do, Re, Mi)", "Do4, Fa#4, Sol4"),
+    DUAL("Both (C / Do)", "C4 / Do4")
 }
 
 enum class HandCueLevel {
@@ -18,6 +19,7 @@ enum class HandCueLevel {
 data class DifficultyAssists(
     val showNoteNames: Boolean,
     val showFingerNumbers: Boolean,
+    val sparseFingerNumbers: Boolean = false,
     val handCueLevel: HandCueLevel,
     val showSustainRibbons: Boolean,
     val showLiveNoteHighlights: Boolean,
@@ -45,6 +47,7 @@ enum class BeginnerDifficulty(
             BEGINNER -> DifficultyAssists(
                 showNoteNames = true,
                 showFingerNumbers = true,
+                sparseFingerNumbers = false,
                 handCueLevel = HandCueLevel.FULL,
                 showSustainRibbons = true,
                 showLiveNoteHighlights = true,
@@ -60,6 +63,7 @@ enum class BeginnerDifficulty(
             INTERMEDIATE -> DifficultyAssists(
                 showNoteNames = false,
                 showFingerNumbers = true,
+                sparseFingerNumbers = true,
                 handCueLevel = HandCueLevel.SUBTLE,
                 showSustainRibbons = true,
                 showLiveNoteHighlights = true,
@@ -75,6 +79,7 @@ enum class BeginnerDifficulty(
             ADVANCED -> DifficultyAssists(
                 showNoteNames = false,
                 showFingerNumbers = false,
+                sparseFingerNumbers = false,
                 handCueLevel = HandCueLevel.NONE,
                 showSustainRibbons = false,
                 showLiveNoteHighlights = false,
@@ -120,13 +125,22 @@ object MidiUtils {
         includeOctave: Boolean = true
     ): String {
         val semitone = ((midi % 12) + 12) % 12
-        val baseName = when (naming) {
-            NoteNamingSystem.ENGLISH -> englishNames[semitone]
-            NoteNamingSystem.SOLFEGE -> solfegeNames[semitone]
-        }
-        if (!includeOctave) return baseName
         val octave = Math.floorDiv(midi, 12) - 1
-        return "$baseName$octave"
+        return when (naming) {
+            NoteNamingSystem.ENGLISH -> {
+                val base = englishNames[semitone]
+                if (includeOctave) "$base$octave" else base
+            }
+            NoteNamingSystem.SOLFEGE -> {
+                val base = solfegeNames[semitone]
+                if (includeOctave) "$base$octave" else base
+            }
+            NoteNamingSystem.DUAL -> {
+                val eng = englishNames[semitone]
+                val sol = solfegeNames[semitone]
+                if (includeOctave) "$eng$octave/$sol$octave" else "$eng/$sol"
+            }
+        }
     }
 
     fun midiToFrequency(midi: Int): Double = 440.0 * 2.0.pow((midi - 69) / 12.0)

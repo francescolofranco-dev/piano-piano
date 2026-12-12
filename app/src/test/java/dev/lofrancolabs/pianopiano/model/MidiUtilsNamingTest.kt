@@ -23,6 +23,9 @@ class MidiUtilsNamingTest {
 
         assertEquals("Sol", MidiUtils.midiToName(67, NoteNamingSystem.SOLFEGE, includeOctave = false))
         assertEquals("Do", MidiUtils.midiToName(60, NoteNamingSystem.SOLFEGE, includeOctave = false))
+
+        assertEquals("C4/Do4", MidiUtils.midiToName(60, NoteNamingSystem.DUAL))
+        assertEquals("C/Do", MidiUtils.midiToName(60, NoteNamingSystem.DUAL, includeOctave = false))
     }
 
     @Test
@@ -41,6 +44,7 @@ class MidiUtilsNamingTest {
 
         assertEquals("Wrong: G4", eval.feedbackBadgeText(NoteNamingSystem.ENGLISH))
         assertEquals("Wrong: Sol4", eval.feedbackBadgeText(NoteNamingSystem.SOLFEGE))
+        assertEquals("Wrong: G4/Sol4", eval.feedbackBadgeText(NoteNamingSystem.DUAL))
     }
 
     @Test
@@ -64,6 +68,7 @@ class MidiUtilsNamingTest {
         val beg = BeginnerDifficulty.BEGINNER.assists
         assertTrue(beg.showNoteNames)
         assertTrue(beg.showFingerNumbers)
+        assertFalse(beg.sparseFingerNumbers)
         assertEquals(HandCueLevel.FULL, beg.handCueLevel)
         assertTrue(beg.showSustainRibbons)
         assertTrue(beg.showLiveNoteHighlights)
@@ -78,6 +83,7 @@ class MidiUtilsNamingTest {
         val inter = BeginnerDifficulty.INTERMEDIATE.assists
         assertFalse(inter.showNoteNames)
         assertTrue(inter.showFingerNumbers)
+        assertTrue(inter.sparseFingerNumbers)
         assertEquals(HandCueLevel.SUBTLE, inter.handCueLevel)
         assertTrue(inter.showSustainRibbons)
         assertTrue(inter.showLiveNoteHighlights)
@@ -92,6 +98,7 @@ class MidiUtilsNamingTest {
         val adv = BeginnerDifficulty.ADVANCED.assists
         assertFalse(adv.showNoteNames)
         assertFalse(adv.showFingerNumbers)
+        assertFalse(adv.sparseFingerNumbers)
         assertEquals(HandCueLevel.NONE, adv.handCueLevel)
         assertFalse(adv.showSustainRibbons)
         assertFalse(adv.showLiveNoteHighlights)
