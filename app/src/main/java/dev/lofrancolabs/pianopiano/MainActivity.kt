@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val tipJarState by viewModel.tipJarState.collectAsStateWithLifecycle()
             val permissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { granted ->
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
             PianoPianoTheme {
                 MainScreen(
                     uiState = uiState,
+                    tipJarState = tipJarState,
                     onSelectDifficulty = { difficulty ->
                         viewModel.selectDifficulty(difficulty, autoStart = false)
                     },
@@ -67,7 +69,10 @@ class MainActivity : ComponentActivity() {
                     onPreview = viewModel::startPreview,
                     onStartOrStopPractice = viewModel::startPractice,
                     onNextExerciseSummary = viewModel::selectNextExerciseAndCloseSummary,
-                    onDismissSummary = viewModel::dismissSummary
+                    onDismissSummary = viewModel::dismissSummary,
+                    onOpenTipJar = viewModel::openTipJar,
+                    onPurchaseTip = { tier -> viewModel.purchaseTip(this@MainActivity, tier) },
+                    onDismissTipJar = viewModel::onTipJarDismissed
                 )
             }
         }

@@ -11,7 +11,7 @@ Native Android (Kotlin + Jetpack Compose) beginner piano practice app that liste
 - **Grand Staff & Dual-Hand Visuals**: Renders Treble, Bass, or linked Grand Staff notation with `R` / `L` markers on clefs and noteheads, and vertical chord connectors.
 - **English or Solfege Note Names**: Switch between `C, D, E` and `Do, Re, Mi` across the staff and live feedback.
 - **Built-In Low-Latency Preview Synth**: Preview any drill (**Listen**) and follow along on the staff.
-- **Offline & Private**: Zero accounts, ads, or network calls. Microphone audio is processed strictly on-device in memory.
+- **Offline & Private**: Zero accounts or ads, with an optional Google Play Billing tip jar (**Buy Me a Coffee**). Microphone audio is processed strictly on-device in memory.
 
 ## Building & Testing
 

@@ -90,6 +90,14 @@ class PreferencesRepository(context: Context) {
         prefs.edit { putInt(KEY_BPM, bpm) }
     }
 
+    fun hasPendingTipPurchase(): Boolean {
+        return prefs.getBoolean(KEY_PENDING_TIP_PURCHASE, false)
+    }
+
+    fun setPendingTipPurchase(pending: Boolean) {
+        prefs.edit { putBoolean(KEY_PENDING_TIP_PURCHASE, pending) }
+    }
+
     companion object {
         private const val PREFS_NAME = "piano_piano_prefs"
         private const val KEY_NOTE_NAMING = "note_naming"
@@ -101,5 +109,6 @@ class PreferencesRepository(context: Context) {
         private const val KEY_MIC_SENSITIVITY = "mic_sensitivity"
         private const val KEY_MIC_SOURCE_MODE = "mic_source_mode"
         private const val KEY_BPM = "bpm"
+        private const val KEY_PENDING_TIP_PURCHASE = "pending_tip_purchase"
     }
 }

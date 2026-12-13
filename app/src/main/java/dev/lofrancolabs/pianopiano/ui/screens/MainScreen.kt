@@ -61,6 +61,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.lofrancolabs.pianopiano.billing.TipJarUiState
+import dev.lofrancolabs.pianopiano.billing.TipTier
 import dev.lofrancolabs.pianopiano.model.BeginnerDifficulty
 import dev.lofrancolabs.pianopiano.model.HandMode
 import dev.lofrancolabs.pianopiano.model.MicSensitivity
@@ -78,6 +80,7 @@ import kotlin.math.floor
 @Composable
 fun MainScreen(
     uiState: PianoPianoUiState,
+    tipJarState: TipJarUiState,
     onSelectDifficulty: (BeginnerDifficulty) -> Unit,
     onSelectHandMode: (HandMode) -> Unit,
     onNextExercise: () -> Unit,
@@ -91,10 +94,14 @@ fun MainScreen(
     onPreview: () -> Unit,
     onStartOrStopPractice: () -> Unit,
     onNextExerciseSummary: () -> Unit,
-    onDismissSummary: () -> Unit
+    onDismissSummary: () -> Unit,
+    onOpenTipJar: () -> Unit,
+    onPurchaseTip: (TipTier) -> Unit,
+    onDismissTipJar: () -> Unit
 ) {
     var showAboutDialog by remember { mutableStateOf(false) }
     var showDetectionTestDialog by remember { mutableStateOf(false) }
+    var showTipJarDialog by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
 
@@ -144,6 +151,11 @@ fun MainScreen(
                 onOpenDetectionTest = {
                     coroutineScope.launch { drawerState.close() }
                     showDetectionTestDialog = true
+                },
+                onOpenTipJar = {
+                    coroutineScope.launch { drawerState.close() }
+                    onOpenTipJar()
+                    showTipJarDialog = true
                 },
                 onOpenAbout = {
                     coroutineScope.launch { drawerState.close() }
@@ -604,7 +616,26 @@ fun MainScreen(
     }
 
     if (showAboutDialog) {
-        AboutPrivacyDialog(onDismiss = { showAboutDialog = false })
+        AboutPrivacyDialog(
+            onOpenTipJar = {
+                showAboutDialog = false
+                onOpenTipJar()
+                showTipJarDialog = true
+            },
+            onDismiss = { showAboutDialog = false }
+        )
+    }
+
+    if (showTipJarDialog) {
+        TipJarDialog(
+            state = tipJarState,
+            onPurchaseTier = onPurchaseTip,
+            onRetry = onOpenTipJar,
+            onDismiss = {
+                showTipJarDialog = false
+                onDismissTipJar()
+            }
+        )
     }
 
     if (showDetectionTestDialog) {

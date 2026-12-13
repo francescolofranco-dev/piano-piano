@@ -1,5 +1,6 @@
 package dev.lofrancolabs.pianopiano.ui
 
+import android.app.Activity
 import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
@@ -7,6 +8,9 @@ import androidx.lifecycle.viewModelScope
 import dev.lofrancolabs.pianopiano.audio.AudioCaptureEngine
 import dev.lofrancolabs.pianopiano.audio.AudioMonitorSnapshot
 import dev.lofrancolabs.pianopiano.audio.PianoSynthesizer
+import dev.lofrancolabs.pianopiano.billing.TipJarBillingManager
+import dev.lofrancolabs.pianopiano.billing.TipJarUiState
+import dev.lofrancolabs.pianopiano.billing.TipTier
 import dev.lofrancolabs.pianopiano.data.PreferencesRepository
 import dev.lofrancolabs.pianopiano.domain.ExerciseGenerator
 import dev.lofrancolabs.pianopiano.domain.ExerciseJudge
@@ -79,6 +83,14 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
     private val prefs = PreferencesRepository(application.applicationContext)
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<PianoPianoUiState> = _uiState.asStateFlow()
+
+    private val tipJarManager = TipJarBillingManager(
+        context = application.applicationContext,
+        scope = viewModelScope,
+        hasPendingTipPurchase = prefs::hasPendingTipPurchase,
+        setPendingTipPurchase = prefs::setPendingTipPurchase
+    )
+    val tipJarState: StateFlow<TipJarUiState> = tipJarManager.uiState
 
     private fun initialExpectedTargets(exercise: Exercise): Pair<Int?, Int?> {
         val firstPlayable = exercise.notes.firstOrNull { !it.isRest }
@@ -158,6 +170,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
         if (state.hasMicPermission && state.phase != SessionPhase.PREVIEWING) {
             captureEngine.start()
         }
+        tipJarManager.onResume()
     }
 
     fun onPause() {
@@ -170,7 +183,20 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
         sessionJob?.cancel()
         captureEngine.stop()
         synthesizer.release()
+        tipJarManager.release()
         super.onCleared()
+    }
+
+    fun openTipJar() {
+        tipJarManager.openAndRefresh()
+    }
+
+    fun purchaseTip(activity: Activity, tier: TipTier) {
+        tipJarManager.launchPurchase(activity, tier)
+    }
+
+    fun onTipJarDismissed() {
+        tipJarManager.onDialogDismissed()
     }
 
     fun setNoteNaming(naming: NoteNamingSystem) {

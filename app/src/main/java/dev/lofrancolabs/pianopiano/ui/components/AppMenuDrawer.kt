@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,6 +54,7 @@ fun AppMenuDrawer(
     onSelectHandMode: (HandMode) -> Unit,
     onAdjustBpm: (Int) -> Unit,
     onOpenDetectionTest: () -> Unit,
+    onOpenTipJar: () -> Unit,
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -311,6 +313,21 @@ fun AppMenuDrawer(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Test Note Detection", color = PianoColors.WarmGold, fontWeight = FontWeight.SemiBold)
+            }
+
+            // Optional Tip Jar
+            OutlinedButton(
+                onClick = onOpenTipJar,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LocalCafe,
+                    contentDescription = null,
+                    tint = PianoColors.WarmGold,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Buy Me a Coffee", color = PianoColors.WarmGold, fontWeight = FontWeight.SemiBold)
             }
 
             TextButton(

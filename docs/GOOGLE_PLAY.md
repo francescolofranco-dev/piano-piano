@@ -26,6 +26,20 @@ All 9 **App content** items are completed (0 needing attention):
 - IARC content rating completed (PEGI 3 / ESRB Everyone / USK All ages / IARC Generic 3+).
 - **Internal testing testers**: `Internal - Owner` list containing solely `lofranco.francesco@gmail.com` (closed testing is not active).
 
+## In-App Tip Jar (Google Play Billing)
+
+The app includes an optional consumable **Buy Me a Coffee** tip jar (in the menu drawer and **About & Privacy** dialog) powered by `com.android.billingclient:billing-ktx`. Tips unlock no features, badges, or entitlements and are immediately consumed on purchase so supporters can tip again.
+
+Create and activate these **One-time products** in Google Play Console under **Monetize with Play → Products → One-time products**:
+
+| Product ID | Name | Suggested Price |
+| --- | --- | --- |
+| `tip_coffee_small` | Espresso | €1.99 |
+| `tip_coffee_medium` | Cappuccino | €4.99 |
+| `tip_coffee_large` | Grand Blend | €9.99 |
+
+To verify purchases without real charges, add tester Google accounts under **Play Console → Setup → License testing** and install the app from the Internal testing track.
+
 ## Store Listing Copy & Artwork
 
 - Store listing copy is maintained in [listing-en-GB.md](play-store/listing-en-GB.md).
