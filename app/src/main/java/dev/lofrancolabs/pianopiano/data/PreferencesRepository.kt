@@ -3,6 +3,7 @@ package dev.lofrancolabs.pianopiano.data
 import android.content.Context
 import androidx.core.content.edit
 import dev.lofrancolabs.pianopiano.domain.PlayerProgress
+import dev.lofrancolabs.pianopiano.domain.ReviewPromptState
 import dev.lofrancolabs.pianopiano.model.BeginnerDifficulty
 import dev.lofrancolabs.pianopiano.model.HandMode
 import dev.lofrancolabs.pianopiano.model.MicSensitivity
@@ -98,6 +99,26 @@ class PreferencesRepository(context: Context) {
         prefs.edit { putBoolean(KEY_PENDING_TIP_PURCHASE, pending) }
     }
 
+    fun loadReviewPromptState(): ReviewPromptState {
+        return ReviewPromptState(
+            hasRated = prefs.getBoolean(KEY_REVIEW_HAS_RATED, false),
+            optedOut = prefs.getBoolean(KEY_REVIEW_OPTED_OUT, false),
+            promptCount = prefs.getInt(KEY_REVIEW_PROMPT_COUNT, 0).coerceAtLeast(0),
+            lastPromptAtMs = prefs.getLong(KEY_REVIEW_LAST_PROMPT_AT_MS, 0L).coerceAtLeast(0L),
+            lastPromptExercisesCompleted = prefs.getInt(KEY_REVIEW_LAST_PROMPT_EXERCISES, 0).coerceAtLeast(0)
+        )
+    }
+
+    fun saveReviewPromptState(state: ReviewPromptState) {
+        prefs.edit {
+            putBoolean(KEY_REVIEW_HAS_RATED, state.hasRated)
+            putBoolean(KEY_REVIEW_OPTED_OUT, state.optedOut)
+            putInt(KEY_REVIEW_PROMPT_COUNT, state.promptCount.coerceAtLeast(0))
+            putLong(KEY_REVIEW_LAST_PROMPT_AT_MS, state.lastPromptAtMs.coerceAtLeast(0L))
+            putInt(KEY_REVIEW_LAST_PROMPT_EXERCISES, state.lastPromptExercisesCompleted.coerceAtLeast(0))
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "piano_piano_prefs"
         private const val KEY_NOTE_NAMING = "note_naming"
@@ -110,5 +131,10 @@ class PreferencesRepository(context: Context) {
         private const val KEY_MIC_SOURCE_MODE = "mic_source_mode"
         private const val KEY_BPM = "bpm"
         private const val KEY_PENDING_TIP_PURCHASE = "pending_tip_purchase"
+        private const val KEY_REVIEW_HAS_RATED = "review_has_rated"
+        private const val KEY_REVIEW_OPTED_OUT = "review_opted_out"
+        private const val KEY_REVIEW_PROMPT_COUNT = "review_prompt_count"
+        private const val KEY_REVIEW_LAST_PROMPT_AT_MS = "review_last_prompt_at_ms"
+        private const val KEY_REVIEW_LAST_PROMPT_EXERCISES = "review_last_prompt_exercises"
     }
 }

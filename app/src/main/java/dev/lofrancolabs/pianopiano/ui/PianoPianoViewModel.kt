@@ -16,6 +16,8 @@ import dev.lofrancolabs.pianopiano.domain.ExerciseGenerator
 import dev.lofrancolabs.pianopiano.domain.ExerciseJudge
 import dev.lofrancolabs.pianopiano.domain.PlayerProgress
 import dev.lofrancolabs.pianopiano.domain.ProgressTracker
+import dev.lofrancolabs.pianopiano.domain.ReviewPromptPolicy
+import dev.lofrancolabs.pianopiano.domain.ReviewPromptState
 import dev.lofrancolabs.pianopiano.domain.XpReward
 import dev.lofrancolabs.pianopiano.model.BeginnerDifficulty
 import dev.lofrancolabs.pianopiano.model.Exercise
@@ -56,6 +58,8 @@ data class PianoPianoUiState(
     val micSourceMode: MicSourceMode = MicSourceMode.RAW,
     val playerProgress: PlayerProgress = PlayerProgress(),
     val lastXpReward: XpReward? = null,
+    val hasRatedApp: Boolean = false,
+    val showReviewPromptInSummary: Boolean = false,
     val hasMicPermission: Boolean = false,
     val phase: SessionPhase = SessionPhase.IDLE,
     val beatPosition: Float = 0f,
@@ -81,6 +85,7 @@ data class PianoPianoUiState(
 class PianoPianoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = PreferencesRepository(application.applicationContext)
+    private var reviewPromptState: ReviewPromptState = prefs.loadReviewPromptState()
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<PianoPianoUiState> = _uiState.asStateFlow()
 
@@ -127,6 +132,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
             micSensitivity = sensitivity,
             micSourceMode = sourceMode,
             playerProgress = progress,
+            hasRatedApp = reviewPromptState.hasRated,
             expectedTargetMidi = firstRight ?: firstLeft,
             expectedRightMidi = firstRight,
             expectedLeftMidi = firstLeft
@@ -589,6 +595,21 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                         if (reward.xpEarned > 0) {
                             prefs.saveProgress(reward.updatedProgress)
                         }
+                        val wallClockNowMs = System.currentTimeMillis()
+                        val shouldPromptForReview = ReviewPromptPolicy.shouldShowPrompt(
+                            state = reviewPromptState,
+                            exercisesCompleted = reward.updatedProgress.exercisesCompleted,
+                            xpEarnedInRun = reward.xpEarned,
+                            nowMs = wallClockNowMs
+                        )
+                        if (shouldPromptForReview) {
+                            reviewPromptState = ReviewPromptPolicy.onPromptShown(
+                                state = reviewPromptState,
+                                exercisesCompleted = reward.updatedProgress.exercisesCompleted,
+                                nowMs = wallClockNowMs
+                            )
+                            prefs.saveReviewPromptState(reviewPromptState)
+                        }
                         activeJudge = null
                         judgeAcceptWindowStartMs = Long.MAX_VALUE
                         _uiState.update {
@@ -601,6 +622,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                                 summary = summary,
                                 playerProgress = reward.updatedProgress,
                                 lastXpReward = reward,
+                                showReviewPromptInSummary = shouldPromptForReview,
                                 statusMessage = null
                             )
                         }
@@ -644,7 +666,8 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                 expectedTargetMidi = firstRight ?: firstLeft,
                 expectedRightMidi = firstRight,
                 expectedLeftMidi = firstLeft,
-                summary = if (keepSummary) state.summary else null
+                summary = if (keepSummary) state.summary else null,
+                showReviewPromptInSummary = if (keepSummary) state.showReviewPromptInSummary else false
             )
         }
         val updated = _uiState.value
@@ -662,6 +685,7 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
                 beatClockOriginMs = null,
                 summary = null,
                 lastXpReward = null,
+                showReviewPromptInSummary = false,
                 evaluations = emptyList(),
                 expectedTargetMidi = firstRight ?: firstLeft,
                 expectedRightMidi = firstRight,
@@ -672,6 +696,37 @@ class PianoPianoViewModel(application: Application) : AndroidViewModel(applicati
 
     fun selectNextExerciseAndCloseSummary() {
         nextExercise(autoStart = true)
+    }
+
+    fun onRateAppLaunched() {
+        reviewPromptState = ReviewPromptPolicy.onRated(reviewPromptState)
+        prefs.saveReviewPromptState(reviewPromptState)
+        _uiState.update {
+            it.copy(
+                hasRatedApp = true,
+                showReviewPromptInSummary = false
+            )
+        }
+    }
+
+    fun onRateAppUnavailable() {
+        _uiState.update {
+            it.copy(statusMessage = "Could not open Google Play Store.")
+        }
+    }
+
+    fun onReviewPromptSnoozed() {
+        _uiState.update {
+            it.copy(showReviewPromptInSummary = false)
+        }
+    }
+
+    fun onReviewPromptOptedOut() {
+        reviewPromptState = ReviewPromptPolicy.onOptedOut(reviewPromptState)
+        prefs.saveReviewPromptState(reviewPromptState)
+        _uiState.update {
+            it.copy(showReviewPromptInSummary = false)
+        }
     }
 
     private fun handleMicNoteOn(midi: Int, timestampMs: Long) {

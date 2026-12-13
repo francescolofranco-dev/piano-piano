@@ -97,7 +97,10 @@ fun MainScreen(
     onDismissSummary: () -> Unit,
     onOpenTipJar: () -> Unit,
     onPurchaseTip: (TipTier) -> Unit,
-    onDismissTipJar: () -> Unit
+    onDismissTipJar: () -> Unit,
+    onRateApp: () -> Unit,
+    onSnoozeReviewPrompt: () -> Unit,
+    onOptOutReviewPrompt: () -> Unit
 ) {
     var showAboutDialog by remember { mutableStateOf(false) }
     var showDetectionTestDialog by remember { mutableStateOf(false) }
@@ -156,6 +159,10 @@ fun MainScreen(
                     coroutineScope.launch { drawerState.close() }
                     onOpenTipJar()
                     showTipJarDialog = true
+                },
+                onRateApp = {
+                    coroutineScope.launch { drawerState.close() }
+                    onRateApp()
                 },
                 onOpenAbout = {
                     coroutineScope.launch { drawerState.close() }
@@ -606,6 +613,10 @@ fun MainScreen(
         ScorecardDialog(
             summary = summary,
             xpReward = uiState.lastXpReward,
+            showReviewPrompt = uiState.showReviewPromptInSummary,
+            onRateApp = onRateApp,
+            onSnoozeReviewPrompt = onSnoozeReviewPrompt,
+            onOptOutReviewPrompt = onOptOutReviewPrompt,
             onRetry = {
                 onDismissSummary()
                 onStartOrStopPractice()
@@ -621,6 +632,10 @@ fun MainScreen(
                 showAboutDialog = false
                 onOpenTipJar()
                 showTipJarDialog = true
+            },
+            onRateApp = {
+                showAboutDialog = false
+                onRateApp()
             },
             onDismiss = { showAboutDialog = false }
         )

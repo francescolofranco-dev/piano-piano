@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -55,6 +56,7 @@ fun AppMenuDrawer(
     onAdjustBpm: (Int) -> Unit,
     onOpenDetectionTest: () -> Unit,
     onOpenTipJar: () -> Unit,
+    onRateApp: () -> Unit,
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -328,6 +330,53 @@ fun AppMenuDrawer(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Buy Me a Coffee", color = PianoColors.WarmGold, fontWeight = FontWeight.SemiBold)
+            }
+
+            // Rate Piano Piano (highlighted until rated, always available to revisit Play Store reviews)
+            val rateBg = if (!uiState.hasRatedApp) {
+                PianoColors.WarmGold.copy(alpha = 0.14f)
+            } else {
+                PianoColors.SurfaceElevated
+            }
+            val rateBorder = if (!uiState.hasRatedApp) {
+                PianoColors.WarmGold.copy(alpha = 0.5f)
+            } else {
+                PianoColors.Border
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(rateBg)
+                    .border(1.dp, rateBorder, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onRateApp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = null,
+                    tint = if (!uiState.hasRatedApp) PianoColors.WarmGold else PianoColors.TextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Rate Piano Piano",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (!uiState.hasRatedApp) PianoColors.WarmGold else PianoColors.TextPrimary
+                    )
+                    Text(
+                        text = if (!uiState.hasRatedApp) {
+                            "Leave a review on Google Play"
+                        } else {
+                            "View or update your Google Play review"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PianoColors.TextMuted
+                    )
+                }
             }
 
             TextButton(

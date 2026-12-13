@@ -12,11 +12,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,6 +50,10 @@ private data class FeedbackCountBadge(val label: String, val count: Int, val col
 fun ScorecardDialog(
     summary: ExerciseSummary,
     xpReward: XpReward?,
+    showReviewPrompt: Boolean = false,
+    onRateApp: () -> Unit = {},
+    onSnoozeReviewPrompt: () -> Unit = {},
+    onOptOutReviewPrompt: () -> Unit = {},
     onRetry: () -> Unit,
     onNextExercise: () -> Unit,
     onDismiss: () -> Unit
@@ -213,6 +222,14 @@ fun ScorecardDialog(
                     }
                 }
 
+                if (showReviewPrompt) {
+                    ReviewPromptCard(
+                        onRateApp = onRateApp,
+                        onSnooze = onSnoozeReviewPrompt,
+                        onOptOut = onOptOutReviewPrompt
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(2.dp))
 
                 Row(
@@ -236,6 +253,75 @@ fun ScorecardDialog(
                         Text("Play Next \u2192", fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewPromptCard(
+    onRateApp: () -> Unit,
+    onSnooze: () -> Unit,
+    onOptOut: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PianoColors.WarmGold.copy(alpha = 0.12f))
+            .border(1.dp, PianoColors.WarmGold.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Star,
+                contentDescription = null,
+                tint = PianoColors.WarmGold,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Enjoying Piano Piano?",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = PianoColors.WarmGold
+            )
+        }
+        Text(
+            text = "A quick rating on Google Play helps other piano learners find the app.",
+            style = MaterialTheme.typography.bodySmall,
+            color = PianoColors.TextPrimary
+        )
+        OutlinedButton(
+            onClick = onRateApp,
+            border = BorderStroke(1.dp, PianoColors.WarmGold.copy(alpha = 0.7f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Star,
+                contentDescription = null,
+                tint = PianoColors.WarmGold,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "Rate on Google Play",
+                color = PianoColors.WarmGold,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            TextButton(onClick = onSnooze) {
+                Text("Later", color = PianoColors.TextMuted)
+            }
+            TextButton(onClick = onOptOut) {
+                Text("Don't ask again", color = PianoColors.TextMuted)
             }
         }
     }

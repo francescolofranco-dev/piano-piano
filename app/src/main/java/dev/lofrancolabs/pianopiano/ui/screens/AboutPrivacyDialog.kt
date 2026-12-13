@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LocalCafe
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -32,6 +33,7 @@ import dev.lofrancolabs.pianopiano.ui.theme.PianoColors
 @Composable
 fun AboutPrivacyDialog(
     onOpenTipJar: () -> Unit,
+    onRateApp: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val uriHandler = LocalUriHandler.current
@@ -77,6 +79,23 @@ fun AboutPrivacyDialog(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Buy Me a Coffee", color = PianoColors.WarmGold, fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = onRateApp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = PianoColors.WarmGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Rate on Google Play",
+                        color = PianoColors.WarmGold,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
                 OutlinedButton(
                     onClick = { uriHandler.openUri("https://lofrancolabs.dev/privacy.html") },

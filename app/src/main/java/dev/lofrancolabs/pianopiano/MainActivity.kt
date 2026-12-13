@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lofrancolabs.pianopiano.ui.PianoPianoViewModel
+import dev.lofrancolabs.pianopiano.ui.PlayStoreLauncher
 import dev.lofrancolabs.pianopiano.ui.screens.MainScreen
 import dev.lofrancolabs.pianopiano.ui.theme.PianoPianoTheme
 
@@ -72,7 +73,16 @@ class MainActivity : ComponentActivity() {
                     onDismissSummary = viewModel::dismissSummary,
                     onOpenTipJar = viewModel::openTipJar,
                     onPurchaseTip = { tier -> viewModel.purchaseTip(this@MainActivity, tier) },
-                    onDismissTipJar = viewModel::onTipJarDismissed
+                    onDismissTipJar = viewModel::onTipJarDismissed,
+                    onRateApp = {
+                        if (PlayStoreLauncher.openStoreReviews(this@MainActivity)) {
+                            viewModel.onRateAppLaunched()
+                        } else {
+                            viewModel.onRateAppUnavailable()
+                        }
+                    },
+                    onSnoozeReviewPrompt = viewModel::onReviewPromptSnoozed,
+                    onOptOutReviewPrompt = viewModel::onReviewPromptOptedOut
                 )
             }
         }
