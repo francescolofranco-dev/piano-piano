@@ -13,3 +13,4 @@ keystore.properties
 artifacts/
 notes.txt
 all-notes.txt
+.amp/portals/*

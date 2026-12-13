@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+android_sdk="${ANDROID_HOME:-$HOME/android-sdk}"
+cmdline_tools_url="https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+
+step_start() {
+  STEP_NAME="$1"
+  STEP_T0="$(date +%s)"
+  echo "==> $STEP_NAME"
+}
+
+step_done() {
+  local elapsed=$(( $(date +%s) - STEP_T0 ))
+  echo "<== $STEP_NAME (${elapsed}s)"
+}
+
+step_start "Check Java 21"
+if ! command -v javac >/dev/null 2>&1 || ! javac -version 2>&1 | grep -q ' 21\.'; then
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openjdk-21-jdk-headless
+fi
+java -version 2>&1 | head -n 1
+step_done
+
+step_start "Check Android SDK command-line tools"
+sdkmanager="$android_sdk/cmdline-tools/latest/bin/sdkmanager"
+if [ ! -x "$sdkmanager" ]; then
+  mkdir -p "$android_sdk/cmdline-tools"
+  tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "$tmp_dir"' EXIT
+  curl -fsSL --compressed "$cmdline_tools_url" -o "$tmp_dir/cmdline-tools.zip"
+  unzip -qo "$tmp_dir/cmdline-tools.zip" -d "$tmp_dir/unpack"
+  rm -rf "$android_sdk/cmdline-tools/latest"
+  mv "$tmp_dir/unpack/cmdline-tools" "$android_sdk/cmdline-tools/latest"
+  rm -rf "$tmp_dir"
+  trap - EXIT
+fi
+step_done
+
+step_start "Check Android SDK packages"
+missing_packages=()
+[ -d "$android_sdk/platform-tools" ] || missing_packages+=("platform-tools")
+[ -d "$android_sdk/platforms/android-37.0" ] || missing_packages+=("platforms;android-37.0")
+[ -d "$android_sdk/build-tools/36.0.0" ] || missing_packages+=("build-tools;36.0.0")
+[ -d "$android_sdk/build-tools/37.0.0" ] || missing_packages+=("build-tools;37.0.0")
+
+if [ "${#missing_packages[@]}" -gt 0 ]; then
+  yes | "$sdkmanager" --sdk_root="$android_sdk" --licenses >/dev/null 2>&1 || true
+  "$sdkmanager" --sdk_root="$android_sdk" "${missing_packages[@]}"
+fi
+step_done
+
+step_start "Configure PATH and local.properties"
+path_line="export PATH=\"$android_sdk/cmdline-tools/latest/bin:$android_sdk/platform-tools:\$PATH\""
+for rc in "$HOME/.bash_profile" "$HOME/.profile" "$HOME/.bashrc"; do
+  if [ -f "$rc" ] && ! grep -Fq "$android_sdk/platform-tools" "$rc"; then
+    printf '\n%s\n' "$path_line" >> "$rc"
+  fi
+done
+export ANDROID_HOME="$android_sdk"
+export PATH="$android_sdk/cmdline-tools/latest/bin:$android_sdk/platform-tools:$PATH"
+
+if [ ! -f "$repo_root/local.properties" ]; then
+  printf 'sdk.dir=%s\n' "$android_sdk" > "$repo_root/local.properties"
+fi
+step_done
+
+step_start "Warm Gradle wrapper and dependencies"
+(
+  cd "$repo_root"
+  ./gradlew :app:compileDebugUnitTestKotlin --no-daemon --no-parallel --max-workers=2 -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8"
+)
+step_done
